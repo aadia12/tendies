@@ -15,8 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "record:edgar": "tsx scripts/record-edgar-fixtures.ts",
-    "record:marketstack": "tsx scripts/record-marketstack-fixture.ts"
+    "record:edgar": "tsx --conditions=react-server scripts/record-edgar-fixtures.ts",
+    "record:marketstack": "tsx --conditions=react-server scripts/record-marketstack-fixture.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.11",
