@@ -10,7 +10,8 @@ export const EodRowSchema = z.object({
   open: num,
   high: num,
   low: num,
-  close: z.number(),
+  // The current session's bar can come back with null prices before it's final.
+  close: num,
   volume: num,
   adj_open: num,
   adj_high: num,
@@ -47,5 +48,12 @@ export interface EodResult {
   bars: PriceBar[];
   source: "fixture" | "live";
   /** Endpoint without the access key, safe to log/store. */
+  endpoint: string;
+}
+
+export interface EodBatchResult {
+  /** Bars per requested ticker (empty array if the response had none). */
+  barsByTicker: Map<string, PriceBar[]>;
+  source: "fixture" | "live";
   endpoint: string;
 }

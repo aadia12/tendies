@@ -1,4 +1,5 @@
 import "server-only";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { getEnv } from "../env";
 import { createPgliteDb, createPostgresDb, type Db } from "./client";
@@ -25,7 +26,9 @@ async function open(): Promise<Db> {
   if (process.env.NODE_ENV === "production") {
     throw new Error("DATABASE_URL is required in production");
   }
-  const db = await createPgliteDb(path.join(process.cwd(), ".data", "pglite"));
+  const dataDir = path.join(process.cwd(), ".data", "pglite");
+  mkdirSync(path.dirname(dataDir), { recursive: true });
+  const db = await createPgliteDb(dataDir);
   await migratePglite(db);
   return db;
 }

@@ -120,6 +120,48 @@ describe("Marketstack live mode", () => {
     expect(row?.status).toBe("error");
   });
 
+  it("batches several tickers into one call, drops null-close rows, and hands over the raw body first", async () => {
+    const body = {
+      pagination: { limit: 1000, offset: 0, count: 3, total: 3 },
+      data: [
+        { date: "2026-10-23T00:00:00+0000", symbol: "AAA", close: 1 },
+        { date: "2026-10-24T00:00:00+0000", symbol: "AAA", close: null },
+        { date: "2026-10-23T00:00:00+0000", symbol: "BBB", close: 2 },
+      ],
+    };
+    const raws: unknown[] = [];
+    const fetchFn = vi.fn(async () => Response.json(body));
+    const client = createLiveMarketstackClient({
+      apiKey: KEY,
+      db,
+      fetch: fetchFn,
+      now: () => NOW,
+      onRawResponse: (j) => void raws.push(j),
+    });
+
+    const res = await client.getEodBatch(["AAA", "BBB", "CCC"], "2026-10-01", "2026-10-24");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(await marketstackCallsThisMonth(db, NOW)).toBe(1);
+    expect(raws).toEqual([body]);
+    expect(res.barsByTicker.get("AAA")!.map((b) => b.date)).toEqual(["2026-10-23"]);
+    expect(res.barsByTicker.get("BBB")!.map((b) => b.close)).toEqual([2]);
+    expect(res.barsByTicker.get("CCC")).toEqual([]);
+  });
+
+  it("saves the raw body even when validation fails", async () => {
+    const bad = { pagination: { limit: 1000 }, data: "nope" };
+    const raws: unknown[] = [];
+    const client = createLiveMarketstackClient({
+      apiKey: KEY,
+      db,
+      fetch: async () => Response.json(bad),
+      now: () => NOW,
+      onRawResponse: (j) => void raws.push(j),
+    });
+    await expect(client.getEod("TEST", "2026-10-23", "2026-10-23")).rejects.toThrow();
+    expect(raws).toEqual([bad]);
+  });
+
   it("refuses to start without an API key", () => {
     expect(() => createLiveMarketstackClient({ apiKey: "", db })).toThrow(/MARKETSTACK_API_KEY/);
   });

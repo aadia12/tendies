@@ -5,17 +5,28 @@ import type { Db } from "../../db/client";
 import { getEnv } from "../../env";
 import { logger } from "../../log";
 import { MARKETSTACK_MONTHLY_LIMIT, reserveMarketstackCall, settleMarketstackCall } from "./budget";
-import { EodResponseSchema, ErrorResponseSchema, type EodResponse, type EodResult, type PriceBar } from "./types";
+import {
+  EodResponseSchema,
+  ErrorResponseSchema,
+  type EodBatchResult,
+  type EodResponse,
+  type EodResult,
+  type PriceBar,
+} from "./types";
 
 const log = logger("marketstack");
 
 export const MARKETSTACK_BASE_URL = "https://api.marketstack.com/v2";
 export const FIXTURES_DIR = path.join(process.cwd(), "fixtures", "marketstack");
+/** Marketstack's max rows per request. */
+export const MAX_ROWS_PER_CALL = 1000;
 
 export interface MarketstackClient {
   readonly mode: "fixture" | "live";
-  /** End-of-day bars for [from, to] inclusive (YYYY-MM-DD), ascending. One live call, max 1000 rows. */
+  /** End-of-day bars for [from, to] inclusive (YYYY-MM-DD), ascending. One live call. */
   getEod(ticker: string, from: string, to: string): Promise<EodResult>;
+  /** Several tickers in ONE live call (rows across all symbols must fit in 1000). */
+  getEodBatch(tickers: string[], from: string, to: string): Promise<EodBatchResult>;
 }
 
 export class MarketstackError extends Error {
@@ -29,15 +40,22 @@ export class MarketstackError extends Error {
 }
 
 /** Path + non-secret params. The access key is added only at request time and never stored. */
-export function eodEndpoint(ticker: string, from: string, to: string): string {
-  const qs = new URLSearchParams({ symbols: ticker, date_from: from, date_to: to, limit: "1000", sort: "ASC" });
+export function eodEndpoint(tickers: string | string[], from: string, to: string): string {
+  const symbols = (Array.isArray(tickers) ? tickers : [tickers]).join(",");
+  const qs = new URLSearchParams({ symbols, date_from: from, date_to: to, limit: String(MAX_ROWS_PER_CALL), sort: "ASC" });
   return `/eod?${qs.toString()}`;
 }
 
-export function toPriceBars(res: EodResponse, from: string, to: string): PriceBar[] {
-  return res.data
-    .map((r) => ({
-      date: r.date.slice(0, 10),
+/** Response rows -> bars per symbol, within [from, to], ascending. Rows without a close are dropped. */
+export function toBarsBySymbol(res: EodResponse, from: string, to: string): Map<string, PriceBar[]> {
+  const out = new Map<string, PriceBar[]>();
+  for (const r of res.data) {
+    const date = r.date.slice(0, 10);
+    if (r.close == null || date < from || date > to) continue;
+    const symbol = r.symbol.toUpperCase();
+    const list = out.get(symbol) ?? [];
+    list.push({
+      date,
       open: r.open ?? null,
       high: r.high ?? null,
       low: r.low ?? null,
@@ -45,9 +63,15 @@ export function toPriceBars(res: EodResponse, from: string, to: string): PriceBa
       adjClose: r.adj_close ?? null,
       volume: r.volume ?? null,
       currency: r.price_currency?.toUpperCase() ?? "USD",
-    }))
-    .filter((b) => b.date >= from && b.date <= to)
-    .sort((a, b) => a.date.localeCompare(b.date));
+    });
+    out.set(symbol, list);
+  }
+  for (const list of out.values()) list.sort((a, b) => a.date.localeCompare(b.date));
+  return out;
+}
+
+function pick(map: Map<string, PriceBar[]>, tickers: string[]): Map<string, PriceBar[]> {
+  return new Map(tickers.map((t) => [t.toUpperCase(), map.get(t.toUpperCase()) ?? []]));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -55,23 +79,36 @@ export function toPriceBars(res: EodResponse, from: string, to: string): PriceBa
 // ---------------------------------------------------------------------------------------------
 
 export function createFixtureMarketstackClient(dir: string = FIXTURES_DIR): MarketstackClient {
-  return {
+  async function load(ticker: string): Promise<Map<string, PriceBar[]>> {
+    const file = path.join(dir, `${ticker.toUpperCase()}.json`);
+    let raw: string;
+    try {
+      raw = await readFile(file, "utf8");
+    } catch {
+      throw new MarketstackError(
+        `No Marketstack fixture for ${ticker} (${file}). Live calls need MARKETSTACK_LIVE=true.`,
+        "fixture_missing",
+      );
+    }
+    return toBarsBySymbol(EodResponseSchema.parse(JSON.parse(raw)), "0000-00-00", "9999-99-99");
+  }
+
+  const client: MarketstackClient = {
     mode: "fixture",
     async getEod(ticker, from, to) {
-      const file = path.join(dir, `${ticker.toUpperCase()}.json`);
-      let raw: string;
-      try {
-        raw = await readFile(file, "utf8");
-      } catch {
-        throw new MarketstackError(
-          `No Marketstack fixture for ${ticker} (${file}). Live calls need MARKETSTACK_LIVE=true.`,
-          "fixture_missing",
-        );
+      const { barsByTicker, endpoint } = await client.getEodBatch([ticker], from, to);
+      return { bars: barsByTicker.get(ticker.toUpperCase()) ?? [], source: "fixture", endpoint };
+    },
+    async getEodBatch(tickers, from, to) {
+      const barsByTicker = new Map<string, PriceBar[]>();
+      for (const t of tickers) {
+        const bars = (await load(t)).get(t.toUpperCase()) ?? [];
+        barsByTicker.set(t.toUpperCase(), bars.filter((b) => b.date >= from && b.date <= to));
       }
-      const parsed = EodResponseSchema.parse(JSON.parse(raw));
-      return { bars: toPriceBars(parsed, from, to), source: "fixture", endpoint: eodEndpoint(ticker, from, to) };
+      return { barsByTicker, source: "fixture", endpoint: eodEndpoint(tickers, from, to) };
     },
   };
+  return client;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -84,8 +121,8 @@ export interface LiveOptions {
   fetch?: (url: string) => Promise<Response>;
   now?: () => Date;
   monthlyLimit?: number;
-  /** Called with the raw JSON of each successful response (used by the fixture recorder). */
-  onRawResponse?: (ticker: string, json: unknown) => Promise<void> | void;
+  /** Receives the raw JSON body of every response, BEFORE validation, so a paid call is never lost. */
+  onRawResponse?: (json: unknown) => Promise<void> | void;
 }
 
 export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClient {
@@ -94,36 +131,42 @@ export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClien
   const now = opts.now ?? (() => new Date());
   const limit = opts.monthlyLimit ?? MARKETSTACK_MONTHLY_LIMIT;
 
-  return {
+  const client: MarketstackClient = {
     mode: "live",
     async getEod(ticker, from, to) {
-      const endpoint = eodEndpoint(ticker, from, to);
-      const reservation = await reserveMarketstackCall(opts.db, { endpoint, ticker, now: now(), limit });
-      log.info(`live call ${reservation.callNumber}/${limit} (${reservation.monthKey}) ${ticker}`, { endpoint });
+      const { barsByTicker, endpoint } = await client.getEodBatch([ticker], from, to);
+      return { bars: barsByTicker.get(ticker.toUpperCase()) ?? [], source: "live", endpoint };
+    },
+    async getEodBatch(tickers, from, to) {
+      const endpoint = eodEndpoint(tickers, from, to);
+      const label = tickers.join(",");
+      const reservation = await reserveMarketstackCall(opts.db, { endpoint, ticker: label, now: now(), limit });
+      log.info(`live call ${reservation.callNumber}/${limit} (${reservation.monthKey}) ${label}`, { endpoint });
 
       try {
         const url = `${MARKETSTACK_BASE_URL}${endpoint}&access_key=${encodeURIComponent(opts.apiKey)}`;
         const res = await fetchFn(url);
         const json: unknown = await res.json();
+        await opts.onRawResponse?.(json);
         const err = ErrorResponseSchema.safeParse(json);
         if (!res.ok || err.success) {
           const code = err.success ? err.data.error.code : `http_${res.status}`;
-          throw new MarketstackError(`Marketstack error for ${ticker}: ${code}`, code);
+          throw new MarketstackError(`Marketstack error for ${label}: ${code}`, code);
         }
         const parsed = EodResponseSchema.parse(json);
         if (parsed.pagination.total > parsed.pagination.count) {
           // Never page automatically: each page is another metered call.
-          log.warn("response truncated; not paging", { ticker, count: parsed.pagination.count, total: parsed.pagination.total });
+          log.warn("response truncated; not paging", { tickers: label, count: parsed.pagination.count, total: parsed.pagination.total });
         }
-        await opts.onRawResponse?.(ticker, json);
         await settleMarketstackCall(opts.db, reservation.id, "ok");
-        return { bars: toPriceBars(parsed, from, to), source: "live", endpoint };
+        return { barsByTicker: pick(toBarsBySymbol(parsed, from, to), tickers), source: "live", endpoint };
       } catch (e) {
         await settleMarketstackCall(opts.db, reservation.id, "error");
         throw e;
       }
     },
   };
+  return client;
 }
 
 /** Fixture client unless MARKETSTACK_LIVE=true. */
