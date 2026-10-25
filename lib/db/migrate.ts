@@ -26,7 +26,7 @@ $$;
  * in its own transaction and is recorded in public.schema_migrations.
  * Supabase environments use `supabase db push` instead.
  */
-export async function migratePglite(db: Db, dir: string = MIGRATIONS_DIR): Promise<string[]> {
+export async function migratePglite(db: Db): Promise<string[]> {
   await db.exec(SUPABASE_AUTH_SHIM);
   await db.query(
     "create table if not exists public.schema_migrations (name text primary key, applied_at timestamptz not null default now())",
@@ -34,14 +34,15 @@ export async function migratePglite(db: Db, dir: string = MIGRATIONS_DIR): Promi
   const applied = new Set(
     (await db.query<{ name: string }>("select name from public.schema_migrations")).map((r) => r.name),
   );
-  const files = readdirSync(dir)
+  // Paths stay statically scoped to supabase/migrations so the Next build doesn't trace the whole repo.
+  const files = readdirSync(path.join(process.cwd(), "supabase", "migrations"))
     .filter((f) => f.endsWith(".sql"))
     .sort();
 
   const ran: string[] = [];
   for (const file of files) {
     if (applied.has(file)) continue;
-    const sql = readFileSync(path.join(dir, file), "utf8");
+    const sql = readFileSync(path.join(process.cwd(), "supabase", "migrations", file), "utf8");
     await db.tx(async (q) => {
       await q.exec(sql);
       await q.query("insert into public.schema_migrations (name) values ($1)", [file]);
