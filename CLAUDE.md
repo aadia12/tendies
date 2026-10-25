@@ -59,12 +59,19 @@ All secrets go in `.env.local`, which is never committed. Keep `.env.example` up
 ```
 MARKETSTACK_API_KEY=
 MARKETSTACK_LIVE=false
+MARKETSTACK_HISTORY_DAYS=365
 SEC_USER_AGENT="Tendies aadi.agrawal05@gmail.com"
 ANTHROPIC_API_KEY=
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
+DATABASE_URL=
+DEBUG_ROUTES=false
 ```
+
+- `DATABASE_URL` is the Supabase Postgres connection string (transaction pooler) used by server code. When it's unset in local dev, the app uses PGlite in `.data/pglite`, migrated automatically.
+- `MARKETSTACK_HISTORY_DAYS` sets the first price backfill. The free tier allows 365.
+- `DEBUG_ROUTES=true` enables `/api/debug/*` in production. It is always on in dev.
 
 Never put a key in client code, a fixture, a test, a log line, or a commit.
 
