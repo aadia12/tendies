@@ -18,6 +18,9 @@ const QUARTERS_SHOWN = 8;
 const YEARS_SHOWN = 5;
 const EVENTS_SHOWN = 50;
 const EXCERPT_CHARS = 500;
+const ABOUT_SOURCE_CHARS = 6_000;
+const ABOUT_TARGET_CHARS = 900;
+const ABOUT_MAX_CHARS = 1_400;
 
 export interface Company {
   ticker: string;
@@ -41,6 +44,15 @@ export interface PeriodValues {
   values: Record<string, number | null>;
 }
 
+export interface EventItem {
+  id: string;
+  date: string;
+  type: string;
+  title: string;
+  sourceUrl: string | null;
+  accessionNo: string | null;
+}
+
 export interface OverviewData {
   company: Company;
   asOf: {
@@ -61,7 +73,12 @@ export interface OverviewData {
     quarters: PeriodValues[];
     annual: PeriodValues[];
   };
-  events: { id: string; date: string; type: string; title: string; sourceUrl: string | null; accessionNo: string | null }[];
+  /** Latest events, newest first (filings/news list). */
+  events: EventItem[];
+  /** Every event inside the price window, oldest first (chart markers). */
+  chartEvents: EventItem[];
+  /** Opening paragraphs of the business section, quoted verbatim from the filing. */
+  about: { text: string; form: string; filingDate: string; docUrl: string | null } | null;
   earnings: {
     past: { fiscalYear: number; fiscalPeriod: string; periodEnd: string | null; reportDate: string; revenue: number | null; epsDiluted: number | null }[];
     next: { fiscalYear: number; fiscalPeriod: string; reportDate: string; isEstimated: true } | null;
@@ -127,6 +144,39 @@ function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual"):
   });
 }
 
+type EventRow = { id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null };
+
+const toEventItem = (e: EventRow): EventItem => ({
+  id: e.id,
+  date: e.date,
+  type: e.type,
+  title: e.title,
+  sourceUrl: e.source_url,
+  accessionNo: e.accession_no,
+});
+
+/**
+ * The opening paragraphs of a business section: whole paragraphs (short heading lines dropped)
+ * until about ABOUT_TARGET_CHARS, cut at a sentence end. Quoted verbatim, never rewritten.
+ */
+export function aboutExcerpt(text: string): string | null {
+  const paragraphs = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 80 && /[.!?"]$/.test(l));
+  let out = "";
+  for (const p of paragraphs) {
+    if (out.length >= ABOUT_TARGET_CHARS) break;
+    out += (out ? "\n\n" : "") + p;
+  }
+  if (out.length > ABOUT_MAX_CHARS) {
+    const cut = out.slice(0, ABOUT_MAX_CHARS);
+    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
+    out = end > ABOUT_TARGET_CHARS / 2 ? cut.slice(0, end + 1) : cut;
+  }
+  return out || null;
+}
+
 /** Everything a research page needs, read only from the database. Returns null for an unknown ticker. */
 export async function readOverview(q: Queryable, ticker: string): Promise<OverviewData | null> {
   const [t] = await q.query<{
@@ -136,7 +186,7 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
   if (!t) return null;
   const metrics = t.is_bank ? BANK_METRICS : CORE_METRICS;
 
-  const [bars, facts, events, earnings, sections, submissions] = await Promise.all([
+  const [bars, facts, events, earnings, sections, submissions, business] = await Promise.all([
     q.query<{ date: string; open: number | null; high: number | null; low: number | null; close: number; adj_close: number | null; volume: number | null; currency: string }>(
       "select date, open, high, low, close, adj_close, volume, currency from price_bars where ticker = $1 order by date",
       [ticker],
@@ -146,7 +196,7 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
        from financial_facts where ticker = $1 and metric = any($2::text[]) order by period_end`,
       [ticker, metrics],
     ),
-    q.query<{ id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null }>(
+    q.query<EventRow>(
       "select id, date, type, title, source_url, accession_no from events where ticker = $1 order by date desc, accession_no desc limit $2",
       [ticker, EVENTS_SHOWN],
     ),
@@ -160,7 +210,23 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
       [ticker, EXCERPT_CHARS],
     ),
     getRefreshEntry(q, "edgar", `submissions:${ticker}`),
+    q.query<{ form: string; filing_date: string; doc_url: string | null; text: string }>(
+      `select f.form, f.filing_date, f.doc_url, left(s.text, $2) as text
+       from filing_sections s join filings f using (accession_no)
+       where f.ticker = $1 and s.section in ('10K_1_business', 'S1_business')
+       order by f.filing_date desc limit 1`,
+      [ticker, ABOUT_SOURCE_CHARS],
+    ),
   ]);
+
+  const firstBar = bars[0]?.date;
+  const chartEvents = firstBar
+    ? await q.query<EventRow>(
+        "select id, date, type, title, source_url, accession_no from events where ticker = $1 and date >= $2 order by date, accession_no",
+        [ticker, firstBar],
+      )
+    : [];
+  const about = business[0] ? aboutExcerpt(business[0].text) : null;
 
   const latestBar = bars.at(-1);
   const past = earnings.filter((e) => !e.is_estimated_date);
@@ -185,7 +251,12 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
       bars: bars.map((b) => ({ date: b.date, open: b.open, high: b.high, low: b.low, close: b.close, adjClose: b.adj_close, volume: b.volume })),
     },
     financials: { unit: "USD", metrics, quarters: pivot(facts, metrics, "quarter"), annual: pivot(facts, metrics, "annual") },
-    events: events.map((e) => ({ id: e.id, date: e.date, type: e.type, title: e.title, sourceUrl: e.source_url, accessionNo: e.accession_no })),
+    events: events.map(toEventItem),
+    chartEvents: chartEvents.map(toEventItem),
+    about:
+      about && business[0]
+        ? { text: about, form: business[0].form, filingDate: business[0].filing_date, docUrl: business[0].doc_url }
+        : null,
     earnings: {
       past: past.map((e) => ({ fiscalYear: e.fiscal_year, fiscalPeriod: e.fiscal_period, periodEnd: e.period_end, reportDate: e.report_date, revenue: e.revenue, epsDiluted: e.eps_diluted })),
       next: next ? { fiscalYear: next.fiscal_year, fiscalPeriod: next.fiscal_period, reportDate: next.report_date, isEstimated: true } : null,
