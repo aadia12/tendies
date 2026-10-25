@@ -60,9 +60,123 @@ describe("all five tickers", () => {
     const keys = rows.map((r) => `${r.source}:${r.key}`);
     for (const t of TICKERS) {
       expect(keys).toContain(`edgar:submissions:${t}`);
+      expect(keys).toContain(`edgar:companyfacts:${t}`);
+      expect(keys).toContain(`marketstack:eod:${t}`);
       expect(keys).toContain(`ingest:${t}`);
     }
+    expect(keys.filter((k) => k.startsWith("edgar:doc:"))).toHaveLength(5);
     expect(rows.every((r) => r.status === "ok")).toBe(true);
+  });
+
+  it("finishes without warnings", () => {
+    for (const t of TICKERS) {
+      const r = firstRun.get(t)!;
+      if (r.status === "ok") expect(r.warnings, t).toEqual([]);
+    }
+  });
+});
+
+describe("filing sections", () => {
+  const sections = (ticker: string) =>
+    db.query<{ section: string; form: string; token_count: number; head: string }>(
+      `select s.section, f.form, s.token_count, left(s.text, 200) as head
+       from filing_sections s join filings f using (accession_no) where f.ticker = $1 order by s.section`,
+      [ticker],
+    );
+
+  it.each(["AAPL", "NVDA", "GPRE", "JPM"])("%s: 10-K Items 1, 1A, and 7 from the latest 10-K", async (t) => {
+    const rows = await sections(t);
+    expect(rows.map((r) => r.section)).toEqual(["10K_1A_risk", "10K_1_business", "10K_7_mdna"]);
+    expect(rows.every((r) => r.form === "10-K" && r.token_count > 1000)).toBe(true);
+  });
+
+  it("AAPL sections start where the items do", async () => {
+    const rows = Object.fromEntries((await sections("AAPL")).map((r) => [r.section, r.head]));
+    expect(rows["10K_1_business"]).toMatch(/^Company Background/);
+    expect(rows["10K_1A_risk"]).toMatch(/^The following summarizes factors/);
+    expect(rows["10K_7_mdna"]).toMatch(/^The following discussion should be read/);
+  });
+
+  it("SPCX: no 10-K, so business text comes from the S-1 family (final 424B4 prospectus)", async () => {
+    const rows = await sections("SPCX");
+    expect(rows.map((r) => r.section)).toEqual(["S1_business", "S1_mdna", "S1_risk"]);
+    expect(rows.every((r) => r.form === "424B4")).toBe(true);
+    expect(rows.find((r) => r.section === "S1_mdna")!.head).toMatch(/^The following discussion and analysis/);
+  });
+
+  it("marks the source filing as extracted", async () => {
+    const extracted = await db.query<{ ticker: string; form: string }>(
+      "select ticker, form from filings where text_extracted order by ticker",
+    );
+    expect(extracted).toEqual([
+      { ticker: "AAPL", form: "10-K" }, { ticker: "GPRE", form: "10-K" }, { ticker: "JPM", form: "10-K" },
+      { ticker: "NVDA", form: "10-K" }, { ticker: "SPCX", form: "424B4" },
+    ]);
+  });
+});
+
+describe("earnings", () => {
+  type E = { fiscal_year: number; fiscal_period: string; period_end: string | null; report_date: string; is_estimated_date: boolean; revenue: number | null; eps_diluted: number | null };
+  const earnings = (t: string) =>
+    db.query<E>("select fiscal_year, fiscal_period, period_end, report_date, is_estimated_date, revenue, eps_diluted from earnings where ticker = $1 order by report_date", [t]);
+
+  it("AAPL: each release maps to its fiscal quarter, with derived Q4 revenue", async () => {
+    const rows = await earnings("AAPL");
+    const q4 = rows.find((r) => r.fiscal_year === 2025 && r.fiscal_period === "Q4");
+    const derived = await fact("AAPL", "revenue", 2025, "Q4");
+    expect(q4).toMatchObject({ period_end: "2025-09-27", revenue: derived!.value, is_estimated_date: false });
+    expect(q4!.report_date).toBe("2025-10-30");
+    expect(rows.find((r) => r.fiscal_year === 2026 && r.fiscal_period === "Q3")).toMatchObject({ report_date: "2026-07-30" });
+  });
+
+  it("estimates the next report date and labels it", async () => {
+    const rows = await earnings("AAPL");
+    const est = rows.filter((r) => r.is_estimated_date);
+    expect(est).toHaveLength(1);
+    expect(est[0]).toMatchObject({ fiscal_year: 2026, fiscal_period: "Q4", revenue: null });
+    expect(est[0]!.report_date > "2026-10-20" && est[0]!.report_date < "2026-11-10").toBe(true);
+  });
+
+  it("NVDA: Q2 FY2027 release (Aug 2026) has revenue and EPS", async () => {
+    const r = (await earnings("NVDA")).find((x) => x.fiscal_year === 2027 && x.fiscal_period === "Q2");
+    expect(r).toMatchObject({ period_end: "2026-07-26", is_estimated_date: false });
+    expect(r!.revenue).toBeGreaterThan(0);
+    expect(r!.eps_diluted).toBeGreaterThan(0);
+  });
+
+  it("JPM: a release before its 10-Q exists keeps empty values instead of failing", async () => {
+    const r = (await earnings("JPM")).find((x) => x.fiscal_year === 2026 && x.fiscal_period === "Q3");
+    expect(r).toMatchObject({ report_date: "2026-10-13", period_end: null, revenue: null, eps_diluted: null, is_estimated_date: false });
+  });
+
+  it("SPCX: short history still produces its two releases", async () => {
+    const rows = (await earnings("SPCX")).filter((r) => !r.is_estimated_date);
+    expect(rows.map((r) => `${r.fiscal_year}${r.fiscal_period}`)).toEqual(["2026Q2", "2026Q3"]);
+  });
+});
+
+describe("prices", () => {
+  const bars = (t: string) =>
+    one<{ n: number; first: string; last: string }>(
+      "select count(*) as n, min(date) as first, max(date) as last from price_bars where ticker = $1",
+      [t],
+    );
+
+  it.each(["AAPL", "NVDA", "GPRE", "JPM"])("%s: one year of daily bars from one call", async (t) => {
+    expect(await bars(t)).toMatchObject({ first: "2025-10-27", last: "2026-10-23" });
+    expect((await bars(t))!.n).toBeGreaterThan(240);
+  });
+
+  it("SPCX: drops the ticker's previous owner (an ETF) and starts at the IPO", async () => {
+    const b = await bars("SPCX");
+    expect(b!.first).toBe("2026-06-12");
+    const first = await one<{ close: number }>("select close from price_bars where ticker = 'SPCX' order by date limit 1");
+    expect(first!.close).toBeGreaterThan(100); // the ETF traded near $25
+  });
+
+  it("drops vendor rows without a close", async () => {
+    const gap = await one<{ n: number }>("select count(*) as n from price_bars where ticker = 'AAPL' and date in ('2026-06-09', '2026-06-10')");
+    expect(gap!.n).toBe(0);
   });
 });
 

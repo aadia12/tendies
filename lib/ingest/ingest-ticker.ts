@@ -5,11 +5,14 @@ import { recentFilings, type EdgarClient } from "../providers/edgar/client";
 import type { EdgarFiling, Submissions } from "../providers/edgar/types";
 import type { MarketstackClient } from "../providers/marketstack/client";
 import { parseFiscalYearEnd } from "../calendar/fiscal";
+import { buildEarnings, loadQuarterFacts, upsertEarnings } from "./earnings";
 import { hasFacts, loadMetricMap, normalizeFacts, upsertFacts } from "./facts";
 import { buildEvents, existingAccessions, storedFilings, upsertEvents, upsertFilings } from "./filings";
-import { PERIODIC_FORMS, REGISTRATION_FORMS } from "./forms";
+import { PERIODIC_FORMS, REGISTRATION_FORMS, selectSectionSource } from "./forms";
 import { claimIngest, releaseIngest } from "./lock";
+import { filterBars, planPriceFetch, upsertPriceBars } from "./prices";
 import { FetchTracker } from "./refresh-log";
+import { extractSections, isTextExtracted, saveSections } from "./sections";
 import { classifyFiler, isBankSic, type FilerType } from "./scope-guard";
 import { upsertRows } from "./upsert";
 
@@ -29,6 +32,9 @@ export interface IngestChanges {
   filings: number;
   events: number;
   financial_facts: number;
+  earnings: number;
+  filing_sections: number;
+  price_bars: number;
 }
 
 export type IngestResult =
@@ -38,9 +44,9 @@ export type IngestResult =
   | { status: "busy"; ticker: string; detail: string };
 
 /**
- * Fills tickers, filings, events (and, in later stages, facts, earnings, sections, prices) for one
- * ticker from EDGAR and Marketstack. Idempotent: a second run with no new upstream data writes
- * nothing except refresh_log.
+ * Fills tickers, filings, events, financial_facts, earnings, filing_sections, and price_bars for
+ * one ticker from EDGAR and Marketstack. Idempotent: a second run with no new upstream data
+ * writes nothing except refresh_log.
  *
  * Order matters for the scope guard: ticker lookup, submissions, and the foreign-filer check all
  * happen before the first database write or any Marketstack call.
@@ -70,7 +76,9 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise
   try {
     const filings = storedFilings(all);
     const fye = parseFiscalYearEnd(submissions.data.fiscalYearEnd);
-    const changes: IngestChanges = { tickers: 0, filings: 0, events: 0, financial_facts: 0 };
+    const changes: IngestChanges = {
+      tickers: 0, filings: 0, events: 0, financial_facts: 0, earnings: 0, filing_sections: 0, price_bars: 0,
+    };
 
     // 1. Ticker, filings, events
     changes.tickers = await upsertTicker(db, ticker, entry.cik, submissions.data, scope.filerType, filings);
@@ -89,6 +97,40 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise
       } else {
         const rows = normalizeFacts(cf.data, await loadMetricMap(db), fye);
         changes.financial_facts = await db.tx((q) => upsertFacts(q, ticker, rows));
+      }
+    }
+
+    // 3. Earnings: recomputed from filings + facts every run (no fetch; unchanged rows aren't touched).
+    const earnings = buildEarnings(filings, await loadQuarterFacts(db, ticker), fye);
+    changes.earnings = await db.tx((q) => upsertEarnings(q, ticker, earnings));
+
+    // 4. Filing sections: latest 10-K, else the S-1 family. Fetched once per source filing.
+    const source = selectSectionSource(filings);
+    if (!source) {
+      warnings.push("No 10-K or S-1 to extract business text from.");
+    } else if (!(await isTextExtracted(db, source.filing.accessionNo))) {
+      try {
+        const { accessionNo, primaryDocument } = source.filing;
+        const doc = await tracker.track("edgar", `doc:${accessionNo}`, () =>
+          deps.edgar.getFilingDocument(entry.cik, accessionNo, primaryDocument),
+        );
+        const sections = extractSections(doc.data, source.kind);
+        if (sections.length < 3) warnings.push(`Found ${sections.length}/3 sections in ${source.filing.form} ${accessionNo}.`);
+        changes.filing_sections = await db.tx((q) => saveSections(q, accessionNo, sections));
+      } catch (e) {
+        warnings.push(`Section extraction failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
+    // 5. Prices: one Marketstack call for the backfill, then only new sessions.
+    const ipoDate = ipoDateFrom(filings.filter((f) => REGISTRATION_FORMS.has(f.form)));
+    const plan = await planPriceFetch(db, ticker, now(), deps.historyDays ?? 365, ipoDate);
+    if (plan.fetch) {
+      try {
+        const res = await tracker.track("marketstack", `eod:${ticker}`, () => deps.marketstack.getEod(ticker, plan.from, plan.to));
+        changes.price_bars = await db.tx((q) => upsertPriceBars(q, ticker, filterBars(res.bars, ipoDate), res.source));
+      } catch (e) {
+        warnings.push(`Price refresh failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
 
