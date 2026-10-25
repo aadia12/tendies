@@ -66,6 +66,120 @@ describe("all five tickers", () => {
   });
 });
 
+type Fact = {
+  metric: string;
+  period_type: string;
+  period_start: string | null;
+  period_end: string;
+  fiscal_year: number;
+  fiscal_period: string;
+  value: number;
+  source_tag: string;
+  is_derived: boolean;
+};
+const fact = (ticker: string, metric: string, fy: number, fp: string) =>
+  one<Fact>(
+    "select * from financial_facts where ticker = $1 and metric = $2 and fiscal_year = $3 and fiscal_period = $4 and period_type <> 'instant'",
+    [ticker, metric, fy, fp],
+  );
+
+describe("AAPL: late-September fiscal year", () => {
+  it("labels fiscal years by the September year end", async () => {
+    expect(await fact("AAPL", "revenue", 2025, "FY")).toMatchObject({ period_type: "annual", period_end: "2025-09-27" });
+    expect(await fact("AAPL", "revenue", 2026, "Q1")).toMatchObject({ period_type: "quarter", period_end: "2025-12-27" });
+    expect(await fact("AAPL", "revenue", 2026, "Q3")).toMatchObject({ period_end: "2026-06-27" });
+    expect(await fact("AAPL", "revenue", 2023, "FY")).toMatchObject({ period_end: "2023-09-30" }); // 53-week year
+  });
+
+  it("derives Q4 revenue as FY minus Q1-Q3 and marks it derived", async () => {
+    for (const fy of [2023, 2024, 2025]) {
+      const [annual, q1, q2, q3, q4] = await Promise.all(
+        ["FY", "Q1", "Q2", "Q3", "Q4"].map((fp) => fact("AAPL", "revenue", fy, fp)),
+      );
+      expect(q4, `FY${fy} Q4`).toMatchObject({ is_derived: true, period_end: annual!.period_end });
+      expect(q4!.value).toBe(annual!.value - q1!.value - q2!.value - q3!.value);
+      expect([q1, q2, q3].every((q) => !q!.is_derived)).toBe(true);
+    }
+    // Sanity: Apple's fiscal Q4 2025 revenue was about $102.5B.
+    expect((await fact("AAPL", "revenue", 2025, "Q4"))!.value).toBeCloseTo(102.466e9, -8);
+  });
+
+  it("derives quarterly cash flow from YTD figures", async () => {
+    const q2 = await fact("AAPL", "operating_cash_flow", 2025, "Q2");
+    expect(q2).toMatchObject({ is_derived: true });
+  });
+
+  it("never derives share counts", async () => {
+    const derivedShares = await one<{ n: number }>(
+      "select count(*) as n from financial_facts where unit = 'shares' and is_derived",
+    );
+    expect(derivedShares?.n).toBe(0);
+  });
+});
+
+describe("NVDA: late-January fiscal year", () => {
+  it("the fiscal year ending January 2026 is FY2026", async () => {
+    expect(await fact("NVDA", "revenue", 2026, "FY")).toMatchObject({ period_end: "2026-01-25", period_type: "annual" });
+    expect(await fact("NVDA", "revenue", 2026, "Q4")).toMatchObject({ period_end: "2026-01-25", is_derived: true });
+    expect(await fact("NVDA", "revenue", 2026, "Q1")).toMatchObject({ period_end: "2025-04-27" });
+  });
+
+  it("quarters after January belong to the next fiscal year", async () => {
+    expect(await fact("NVDA", "revenue", 2027, "Q1")).toMatchObject({ period_end: "2026-04-26" });
+    expect(await fact("NVDA", "revenue", 2027, "Q2")).toMatchObject({ period_end: "2026-07-26" });
+  });
+});
+
+describe("GPRE: small cap", () => {
+  it("has core metrics populated", async () => {
+    const core = ["revenue", "net_income", "eps_diluted", "operating_income", "total_assets", "stockholders_equity", "operating_cash_flow", "cash_and_equivalents"];
+    const rows = await db.query<{ metric: string }>(
+      `select distinct metric from financial_facts where ticker = 'GPRE' and fiscal_year = 2025`,
+    );
+    expect(rows.map((r) => r.metric)).toEqual(expect.arrayContaining(core));
+    expect(await fact("GPRE", "revenue", 2026, "Q2")).toBeDefined();
+  });
+});
+
+describe("SPCX: recent IPO with short history", () => {
+  it("has the two 2026 quarters it has reported", async () => {
+    expect(await fact("SPCX", "revenue", 2026, "Q2")).toMatchObject({ period_end: "2026-06-30", is_derived: false });
+    expect(await fact("SPCX", "revenue", 2026, "Q3")).toMatchObject({ period_end: "2026-09-30" });
+  });
+
+  it("missing periods are empty, not errors", async () => {
+    expect(await fact("SPCX", "revenue", 2025, "FY")).toBeUndefined();
+    expect(await fact("SPCX", "revenue", 2025, "Q4")).toBeUndefined(); // no FY2025 annual to derive from
+    expect(await fact("SPCX", "revenue", 2026, "Q1")).toBeUndefined();
+    const shares = await one<{ n: number }>("select count(*) as n from financial_facts where ticker = 'SPCX' and metric = 'shares_outstanding'");
+    expect(shares?.n).toBe(0); // multi-class issuer: no non-dimensional share count in companyfacts
+  });
+});
+
+describe("JPM: bank", () => {
+  it("has bank metrics populated", async () => {
+    for (const metric of ["net_interest_income", "noninterest_income", "total_net_revenue", "provision_for_credit_losses", "noninterest_expense"]) {
+      expect(await fact("JPM", metric, 2025, "FY"), metric).toBeDefined();
+    }
+    const instants = await db.query<{ metric: string }>(
+      "select distinct metric from financial_facts where ticker = 'JPM' and period_type = 'instant' and period_end = '2025-12-31'",
+    );
+    expect(instants.map((r) => r.metric)).toEqual(
+      expect.arrayContaining(["stockholders_equity", "preferred_equity", "total_deposits", "loans_net", "total_assets"]),
+    );
+    expect(await fact("JPM", "net_income_to_common", 2025, "FY")).toBeDefined(); // ROE numerator
+  });
+
+  it("revenue falls back to total net revenue", async () => {
+    const [rev, tnr] = await Promise.all([fact("JPM", "revenue", 2026, "Q2"), fact("JPM", "total_net_revenue", 2026, "Q2")]);
+    expect(tnr).toBeDefined();
+    expect(rev).toMatchObject({ value: tnr!.value, source_tag: "us-gaap:RevenuesNetOfInterestExpense" });
+    // Where JPM tagged Revenues, it equals total net revenue.
+    const [rev25, tnr25] = await Promise.all([fact("JPM", "revenue", 2025, "FY"), fact("JPM", "total_net_revenue", 2025, "FY")]);
+    expect(rev25!.value).toBe(tnr25!.value);
+  });
+});
+
 describe("tickers and events", () => {
   it("records filer type, fiscal year end, bank flag, and IPO date", async () => {
     const rows = await db.query<Record<string, unknown>>(

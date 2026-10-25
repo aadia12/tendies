@@ -4,8 +4,10 @@ import { logger } from "../log";
 import { recentFilings, type EdgarClient } from "../providers/edgar/client";
 import type { EdgarFiling, Submissions } from "../providers/edgar/types";
 import type { MarketstackClient } from "../providers/marketstack/client";
+import { parseFiscalYearEnd } from "../calendar/fiscal";
+import { hasFacts, loadMetricMap, normalizeFacts, upsertFacts } from "./facts";
 import { buildEvents, existingAccessions, storedFilings, upsertEvents, upsertFilings } from "./filings";
-import { REGISTRATION_FORMS } from "./forms";
+import { PERIODIC_FORMS, REGISTRATION_FORMS } from "./forms";
 import { claimIngest, releaseIngest } from "./lock";
 import { FetchTracker } from "./refresh-log";
 import { classifyFiler, isBankSic, type FilerType } from "./scope-guard";
@@ -26,6 +28,7 @@ export interface IngestChanges {
   tickers: number;
   filings: number;
   events: number;
+  financial_facts: number;
 }
 
 export type IngestResult =
@@ -66,15 +69,28 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise
   const warnings: string[] = [];
   try {
     const filings = storedFilings(all);
-    const changes: IngestChanges = { tickers: 0, filings: 0, events: 0 };
+    const fye = parseFiscalYearEnd(submissions.data.fiscalYearEnd);
+    const changes: IngestChanges = { tickers: 0, filings: 0, events: 0, financial_facts: 0 };
 
+    // 1. Ticker, filings, events
     changes.tickers = await upsertTicker(db, ticker, entry.cik, submissions.data, scope.filerType, filings);
+    const known = await existingAccessions(db, ticker);
+    const newPeriodic = filings.filter((f) => PERIODIC_FORMS.has(f.form) && !known.has(f.accessionNo));
     await db.tx(async (q) => {
-      const known = await existingAccessions(q, ticker);
       changes.filings = await upsertFilings(q, ticker, entry.cik, filings);
       changes.events = await upsertEvents(q, ticker, buildEvents(entry.cik, filings));
-      if (known.size > 0 && changes.filings > 0) log.info("new filings", { ticker, count: changes.filings });
     });
+
+    // 2. Financial facts: event-driven. Only refetch companyfacts for a new 10-K/10-Q/amendment.
+    if (newPeriodic.length > 0 || !(await hasFacts(db, ticker))) {
+      const cf = await tracker.track("edgar", `companyfacts:${ticker}`, () => deps.edgar.getCompanyFacts(entry.cik), (r) => r?.etag ?? null);
+      if (!cf) {
+        warnings.push("EDGAR has no XBRL financial data for this company yet.");
+      } else {
+        const rows = normalizeFacts(cf.data, await loadMetricMap(db), fye);
+        changes.financial_facts = await db.tx((q) => upsertFacts(q, ticker, rows));
+      }
+    }
 
     await tracker.flush(db);
     await releaseIngest(db, ticker, now(), { status: "ok" });
