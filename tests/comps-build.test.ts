@@ -95,6 +95,44 @@ describe("buildComps", () => {
   });
 });
 
+describe("a peer whose data fails to load", () => {
+  it("is dropped from this build without failing it, and retried on the next", async () => {
+    const fresh = await createTestDb();
+    try {
+      await ingestTicker("AAPL", fixtureDeps(fresh));
+      const source = testSource(["NVDA", "GPRE"]);
+      const base = fixtureDeps(fresh);
+      let failNext = true;
+      const flaky = {
+        ...base,
+        marketstack: latestFromEodFixtures(),
+        peerSource: source,
+        edgar: {
+          ...base.edgar,
+          getCompanyFacts: async (cik: string) => {
+            if (cik === "0001045810" && failNext) {
+              failNext = false;
+              throw new Error("EDGAR 503");
+            }
+            return base.edgar.getCompanyFacts(cik);
+          },
+        },
+      };
+      const r1 = await buildComps("AAPL", flaky);
+      expect(r1).toMatchObject({ status: "ok", peers: ["GPRE"], dropped: [{ ticker: "NVDA", reason: "data couldn't be loaded (will retry)" }] });
+
+      const subject = { name: "Apple Inc.", sicCode: "3571", isBank: false };
+      expect((await compsNeedsBuild(fresh, "AAPL", subject, source, FIXED_NOW)).needed).toBe(true);
+
+      const r2 = await buildComps("AAPL", flaky);
+      expect(r2).toMatchObject({ status: "ok", peers: ["NVDA", "GPRE"], dropped: [] });
+      expect(await countRows(fresh, "financial_facts", "ticker = 'NVDA'")).toBeGreaterThan(100);
+    } finally {
+      await fresh.close();
+    }
+  });
+});
+
 describe("compsNeedsBuild", () => {
   const subject = { name: "Apple Inc.", sicCode: "3571", isBank: false };
 

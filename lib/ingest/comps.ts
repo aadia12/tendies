@@ -73,6 +73,8 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
       else kept.push({ ...pick, ticker: peer });
     }
     for (const d of dropped) warnings.push(`Dropped peer ${d.ticker}: ${d.reason}.`);
+    // A transient failure isn't a rejection: don't remember it, so the next build retries the peer.
+    const retryable = new Set(dropped.filter((d) => d.reason.includes("will retry")).map((d) => d.ticker));
     if (kept.length < MIN_PEERS) warnings.push(`Only ${kept.length} usable peers.`);
 
     // 2. Latest close for every peer that needs one, in ONE metered call.
@@ -101,7 +103,13 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
         columns: ["ticker", "peers", "requested_peers", "method", "peer_details"],
         conflict: ["ticker"],
       },
-      [[ticker, kept.map((p) => p.ticker), picks.map((p) => p.ticker.trim().toUpperCase()), source.method, JSON.stringify(kept)]],
+      [[
+        ticker,
+        kept.map((p) => p.ticker),
+        picks.map((p) => p.ticker.trim().toUpperCase()).filter((p) => !retryable.has(p)),
+        source.method,
+        JSON.stringify(kept),
+      ]],
     );
 
     await tracker.flush(db);
@@ -126,14 +134,26 @@ async function previousRejections(db: Queryable, ticker: string, method: string,
   return new Set(row.requested_peers.filter((p) => p !== ticker && !kept.has(p)));
 }
 
-/** Light-ingests a peer unless its filings were checked recently. Returns a drop reason, or null if usable. */
+/**
+ * Light-ingests a peer unless its last ingest finished recently. Returns a drop reason, or null
+ * if usable. A peer whose ingest fails is dropped from this build (and retried on the next one)
+ * rather than failing the whole comp set.
+ */
 async function ensurePeerIngested(db: Queryable, peer: string, deps: CompsDeps, now: Date): Promise<string | null> {
-  const checked = await getRefreshEntry(db, "edgar", `submissions:${peer}`);
-  const known = (await db.query("select 1 from tickers where ticker = $1", [peer])).length > 0;
-  if (known && checked?.status === "ok" && now.getTime() - Date.parse(checked.last_fetched_at) < PEER_FILINGS_MAX_AGE_MS) {
+  // The ingest row (not the submissions fetch) marks a complete run: a run that fails partway
+  // still logs its successful submissions fetch.
+  const lastIngest = await getRefreshEntry(db, "ingest", peer);
+  if (lastIngest?.status === "ok" && now.getTime() - Date.parse(lastIngest.last_fetched_at) < PEER_FILINGS_MAX_AGE_MS) {
     return null;
   }
-  const result = await ingestTicker(peer, deps, { mode: "peer" });
+  const known = (await db.query("select 1 from tickers where ticker = $1", [peer])).length > 0;
+  let result: Awaited<ReturnType<typeof ingestTicker>>;
+  try {
+    result = await ingestTicker(peer, deps, { mode: "peer" });
+  } catch (e) {
+    log.warn("peer ingest failed", { peer, error: e instanceof Error ? e.message : String(e) });
+    return "data couldn't be loaded (will retry)";
+  }
   switch (result.status) {
     case "ok":
       return null;
