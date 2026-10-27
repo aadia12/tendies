@@ -37,6 +37,16 @@ export interface IngestChanges {
   price_bars: number;
 }
 
+export interface IngestOptions {
+  /**
+   * "full" (default): everything a research page needs.
+   * "peer": only what a comps row needs (ticker, filings, events, facts, earnings). Skips the
+   * business-text document and the price backfill; peers get their latest close from one batched
+   * call in the comps job. A later full ingest (someone opens the peer's page) fills the rest.
+   */
+  mode?: "full" | "peer";
+}
+
 export type IngestResult =
   | { status: "ok"; ticker: string; filerType: FilerType; changes: IngestChanges; warnings: string[] }
   | { status: "unsupported"; ticker: string; reason: string; detail: string; forms: string[] }
@@ -51,8 +61,9 @@ export type IngestResult =
  * Order matters for the scope guard: ticker lookup, submissions, and the foreign-filer check all
  * happen before the first database write or any Marketstack call.
  */
-export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise<IngestResult> {
+export async function ingestTicker(rawTicker: string, deps: IngestDeps, options: IngestOptions = {}): Promise<IngestResult> {
   const ticker = rawTicker.trim().toUpperCase();
+  const full = (options.mode ?? "full") === "full";
   const now = deps.now ?? (() => new Date());
   const tracker = new FetchTracker(now);
 
@@ -105,10 +116,11 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise
     changes.earnings = await db.tx((q) => upsertEarnings(q, ticker, earnings));
 
     // 4. Filing sections: latest 10-K, else the S-1 family. Fetched once per source filing.
-    const source = selectSectionSource(filings);
-    if (!source) {
+    //    (Skipped in peer mode: fetched only if the peer's own page is opened.)
+    const source = full ? selectSectionSource(filings) : null;
+    if (full && !source) {
       warnings.push("No 10-K or S-1 to extract business text from.");
-    } else if (!(await isTextExtracted(db, source.filing.accessionNo))) {
+    } else if (source && !(await isTextExtracted(db, source.filing.accessionNo))) {
       try {
         const { accessionNo, primaryDocument } = source.filing;
         const doc = await tracker.track("edgar", `doc:${accessionNo}`, () =>
@@ -124,8 +136,8 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps): Promise
 
     // 5. Prices: one Marketstack call for the backfill, then only new sessions.
     const ipoDate = ipoDateFrom(filings.filter((f) => REGISTRATION_FORMS.has(f.form)));
-    const plan = await planPriceFetch(db, ticker, now(), deps.historyDays ?? 365, ipoDate);
-    if (plan.fetch) {
+    const plan = full ? await planPriceFetch(db, ticker, now(), deps.historyDays ?? 365, ipoDate) : null;
+    if (plan?.fetch) {
       try {
         const res = await tracker.track("marketstack", `eod:${ticker}`, () => deps.marketstack.getEod(ticker, plan.from, plan.to));
         changes.price_bars = await db.tx((q) => upsertPriceBars(q, ticker, filterBars(res.bars, ipoDate), res.source));

@@ -53,6 +53,18 @@ describe("schema", () => {
     expect(row).toEqual({ n: 1, d: "2026-01-26", ts: "2026-10-24T20:30:00.000Z" });
   });
 
+  it("comp_sets carries peer details as a JSON array", async () => {
+    const [col] = await db.query<{ data_type: string; column_default: string }>(
+      "select data_type, column_default from information_schema.columns where table_name = 'comp_sets' and column_name = 'peer_details'",
+    );
+    expect(col).toMatchObject({ data_type: "jsonb" });
+    await db.query("insert into tickers (ticker, cik, name, filer_type) values ('ZZT', '0000000009', 'Z', 'domestic')");
+    await expect(
+      db.query(`insert into comp_sets (ticker, peers, method, peer_details) values ('ZZT', '{}', 'manual', '{"a":1}')`),
+    ).rejects.toThrow();
+    await db.query("delete from tickers where ticker = 'ZZT'");
+  });
+
   it("enforces foreign keys and checks", async () => {
     await expect(
       db.query("insert into price_bars (ticker, date, close, source) values ('NOPE', '2026-01-02', 1, 'test')"),
