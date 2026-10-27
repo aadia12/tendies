@@ -27,7 +27,12 @@ export interface MarketstackClient {
   getEod(ticker: string, from: string, to: string): Promise<EodResult>;
   /** Several tickers in ONE live call (rows across all symbols must fit in 1000). */
   getEodBatch(tickers: string[], from: string, to: string): Promise<EodBatchResult>;
+  /** The latest end-of-day bar for each ticker, all in ONE live call (/eod/latest). Used for comps peers. */
+  getLatestBatch(tickers: string[]): Promise<EodBatchResult>;
 }
+
+/** Fixture of one raw /eod/latest response covering every recorded comps peer. */
+export const LATEST_FIXTURE = "_latest.json";
 
 export class MarketstackError extends Error {
   constructor(
@@ -44,6 +49,16 @@ export function eodEndpoint(tickers: string | string[], from: string, to: string
   const symbols = (Array.isArray(tickers) ? tickers : [tickers]).join(",");
   const qs = new URLSearchParams({ symbols, date_from: from, date_to: to, limit: String(MAX_ROWS_PER_CALL), sort: "ASC" });
   return `/eod?${qs.toString()}`;
+}
+
+export function eodLatestEndpoint(tickers: string[]): string {
+  const qs = new URLSearchParams({ symbols: tickers.join(","), limit: String(MAX_ROWS_PER_CALL) });
+  return `/eod/latest?${qs.toString()}`;
+}
+
+/** Keep only each symbol's most recent bar. */
+function latestOnly(map: Map<string, PriceBar[]>): Map<string, PriceBar[]> {
+  return new Map([...map].map(([t, bars]) => [t, bars.length ? [bars[bars.length - 1]!] : []]));
 }
 
 /** Response rows -> bars per symbol, within [from, to], ascending. Rows without a close are dropped. */
@@ -107,6 +122,17 @@ export function createFixtureMarketstackClient(dir: string = FIXTURES_DIR): Mark
       }
       return { barsByTicker, source: "fixture", endpoint: eodEndpoint(tickers, from, to) };
     },
+    async getLatestBatch(tickers) {
+      const file = path.join(dir, LATEST_FIXTURE);
+      let raw: string;
+      try {
+        raw = await readFile(file, "utf8");
+      } catch {
+        throw new MarketstackError(`No Marketstack latest-price fixture (${file}).`, "fixture_missing");
+      }
+      const all = toBarsBySymbol(EodResponseSchema.parse(JSON.parse(raw)), "0000-00-00", "9999-99-99");
+      return { barsByTicker: pick(latestOnly(all), tickers), source: "fixture", endpoint: eodLatestEndpoint(tickers) };
+    },
   };
   return client;
 }
@@ -131,6 +157,35 @@ export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClien
   const now = opts.now ?? (() => new Date());
   const limit = opts.monthlyLimit ?? MARKETSTACK_MONTHLY_LIMIT;
 
+  /** One metered call: reserve in the budget ledger, fetch, hand over the raw body, validate. */
+  async function call(endpoint: string, tickers: string[]): Promise<EodResponse> {
+    const label = tickers.join(",");
+    const reservation = await reserveMarketstackCall(opts.db, { endpoint, ticker: label, now: now(), limit });
+    log.info(`live call ${reservation.callNumber}/${limit} (${reservation.monthKey}) ${label}`, { endpoint });
+
+    try {
+      const url = `${MARKETSTACK_BASE_URL}${endpoint}&access_key=${encodeURIComponent(opts.apiKey)}`;
+      const res = await fetchFn(url);
+      const json: unknown = await res.json();
+      await opts.onRawResponse?.(json);
+      const err = ErrorResponseSchema.safeParse(json);
+      if (!res.ok || err.success) {
+        const code = err.success ? err.data.error.code : `http_${res.status}`;
+        throw new MarketstackError(`Marketstack error for ${label}: ${code}`, code);
+      }
+      const parsed = EodResponseSchema.parse(json);
+      if (parsed.pagination.total > parsed.pagination.count) {
+        // Never page automatically: each page is another metered call.
+        log.warn("response truncated; not paging", { tickers: label, count: parsed.pagination.count, total: parsed.pagination.total });
+      }
+      await settleMarketstackCall(opts.db, reservation.id, "ok");
+      return parsed;
+    } catch (e) {
+      await settleMarketstackCall(opts.db, reservation.id, "error");
+      throw e;
+    }
+  }
+
   const client: MarketstackClient = {
     mode: "live",
     async getEod(ticker, from, to) {
@@ -139,31 +194,14 @@ export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClien
     },
     async getEodBatch(tickers, from, to) {
       const endpoint = eodEndpoint(tickers, from, to);
-      const label = tickers.join(",");
-      const reservation = await reserveMarketstackCall(opts.db, { endpoint, ticker: label, now: now(), limit });
-      log.info(`live call ${reservation.callNumber}/${limit} (${reservation.monthKey}) ${label}`, { endpoint });
-
-      try {
-        const url = `${MARKETSTACK_BASE_URL}${endpoint}&access_key=${encodeURIComponent(opts.apiKey)}`;
-        const res = await fetchFn(url);
-        const json: unknown = await res.json();
-        await opts.onRawResponse?.(json);
-        const err = ErrorResponseSchema.safeParse(json);
-        if (!res.ok || err.success) {
-          const code = err.success ? err.data.error.code : `http_${res.status}`;
-          throw new MarketstackError(`Marketstack error for ${label}: ${code}`, code);
-        }
-        const parsed = EodResponseSchema.parse(json);
-        if (parsed.pagination.total > parsed.pagination.count) {
-          // Never page automatically: each page is another metered call.
-          log.warn("response truncated; not paging", { tickers: label, count: parsed.pagination.count, total: parsed.pagination.total });
-        }
-        await settleMarketstackCall(opts.db, reservation.id, "ok");
-        return { barsByTicker: pick(toBarsBySymbol(parsed, from, to), tickers), source: "live", endpoint };
-      } catch (e) {
-        await settleMarketstackCall(opts.db, reservation.id, "error");
-        throw e;
-      }
+      const parsed = await call(endpoint, tickers);
+      return { barsByTicker: pick(toBarsBySymbol(parsed, from, to), tickers), source: "live", endpoint };
+    },
+    async getLatestBatch(tickers) {
+      const endpoint = eodLatestEndpoint(tickers);
+      const parsed = await call(endpoint, tickers);
+      const all = toBarsBySymbol(parsed, "0000-00-00", "9999-99-99");
+      return { barsByTicker: pick(latestOnly(all), tickers), source: "live", endpoint };
     },
   };
   return client;

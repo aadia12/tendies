@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Db } from "@/lib/db/client";
 import { MarketstackBudgetError, marketstackCallsThisMonth } from "@/lib/providers/marketstack/budget";
 import {
+  LATEST_FIXTURE,
   MarketstackError,
   createFixtureMarketstackClient,
   createLiveMarketstackClient,
@@ -51,6 +52,16 @@ describe("Marketstack fixture mode", () => {
     expect(res.bars.map((b) => b.date)).toEqual(["2026-10-22", "2026-10-23"]);
     // 2026-10-22 is index 2 in the shuffled input.
     expect(res.bars[0]).toMatchObject({ close: 12.5, adjClose: 12.5, volume: 1002, currency: "USD" });
+    expect(await countRows(db, "provider_calls")).toBe(0);
+  });
+
+  it("serves latest prices from the shared latest-price fixture", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ms-"));
+    const body = eodBody(["2026-10-22", "2026-10-23"]);
+    writeFileSync(path.join(dir, LATEST_FIXTURE), JSON.stringify(body));
+    const res = await createFixtureMarketstackClient(dir).getLatestBatch(["TEST", "NOPE"]);
+    expect(res.barsByTicker.get("TEST")!.map((b) => b.date)).toEqual(["2026-10-23"]);
+    expect(res.barsByTicker.get("NOPE")).toEqual([]);
     expect(await countRows(db, "provider_calls")).toBe(0);
   });
 
@@ -160,6 +171,31 @@ describe("Marketstack live mode", () => {
     });
     await expect(client.getEod("TEST", "2026-10-23", "2026-10-23")).rejects.toThrow();
     expect(raws).toEqual([bad]);
+  });
+
+  it("latest prices for many tickers cost ONE budgeted call, one bar per ticker", async () => {
+    const body = {
+      pagination: { limit: 1000, offset: 0, count: 3, total: 3 },
+      data: [
+        { date: "2026-10-23T00:00:00+0000", symbol: "MSFT", close: 500 },
+        { date: "2026-10-22T00:00:00+0000", symbol: "MSFT", close: 495 },
+        { date: "2026-10-23T00:00:00+0000", symbol: "DELL", close: 150 },
+      ],
+    };
+    const urls: string[] = [];
+    const client = createLiveMarketstackClient({
+      apiKey: KEY,
+      db,
+      fetch: async (u) => (urls.push(u), Response.json(body)),
+      now: () => NOW,
+    });
+    const res = await client.getLatestBatch(["MSFT", "DELL", "HPQ"]);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("/v2/eod/latest?symbols=MSFT%2CDELL%2CHPQ");
+    expect(await marketstackCallsThisMonth(db, NOW)).toBe(1);
+    expect(res.barsByTicker.get("MSFT")!.map((b) => [b.date, b.close])).toEqual([["2026-10-23", 500]]);
+    expect(res.barsByTicker.get("DELL")).toHaveLength(1);
+    expect(res.barsByTicker.get("HPQ")).toEqual([]);
   });
 
   it("refuses to start without an API key", () => {
