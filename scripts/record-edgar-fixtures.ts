@@ -6,11 +6,16 @@
  *  - companyfacts         -> tags present in metric_map
  *  - filing documents     -> the section source (latest 10-K, else 424B4 / S-1), gzipped
  *
- * Usage: pnpm record:edgar [--only=AAPL,NVDA]
+ * Comps peers (--peers) get only what a peer ingest reads: submissions and companyfacts, the
+ * latter trimmed further to comps metrics from 2022 on. Both are gzipped (.json.gz). Peer mode
+ * leaves the test tickers' fixtures untouched, so their tests don't shift under new filings.
+ *
+ * Usage: pnpm record:edgar [--only=AAPL,NVDA] | --peers
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import { MANUAL_PEER_SETS } from "../lib/comps/manual-peers";
 import { EDGAR_URLS, padCik, recentFilings } from "../lib/providers/edgar/client";
 import { edgarFixturePath } from "../lib/providers/edgar/fixtures";
 import { EdgarQueue } from "../lib/providers/edgar/queue";
@@ -20,6 +25,14 @@ import { FOREIGN_FORMS, STORED_FORMS, selectSectionSource } from "../lib/ingest/
 const ALL_TICKERS = ["AAPL", "NVDA", "GPRE", "SPCX", "JPM", "CDLR"];
 /** Scope-guard ticker: ingestion stops after submissions, so nothing else is recorded. */
 const SUBMISSIONS_ONLY = new Set(["CDLR"]);
+const PEERS = [...new Set(Object.values(MANUAL_PEER_SETS).flatMap((set) => set.map((p) => p.ticker)))];
+/** Metrics lib/comps/multiples reads (plus total_net_revenue, which feeds bank revenue). */
+const COMPS_METRICS = new Set([
+  "revenue", "total_net_revenue", "eps_diluted", "gross_profit", "cost_of_revenue", "operating_income", "net_income",
+  "net_income_to_common", "shares_diluted_weighted", "shares_outstanding", "long_term_debt",
+  "cash_and_equivalents", "short_term_investments", "stockholders_equity", "preferred_equity",
+]);
+const PEER_FACTS_FROM = "2022-01-01";
 
 try {
   process.loadEnvFile(".env.local");
@@ -40,21 +53,24 @@ async function getJson(url: string): Promise<unknown> {
   return res.json();
 }
 
-function write(url: string, body: string) {
-  const file = edgarFixturePath(url);
+function write(url: string, body: string, gzipJson = false) {
+  let file = edgarFixturePath(url);
+  if (gzipJson && file.endsWith(".json")) file += ".gz";
   mkdirSync(path.dirname(file), { recursive: true });
   const data = file.endsWith(".gz") ? gzipSync(body, { level: 9 }) : body;
   writeFileSync(file, data);
   console.log(`  wrote ${path.relative(process.cwd(), file)} (${(data.length / 1024).toFixed(0)} KB)`);
 }
 
-function mappedTags(): Set<string> {
+/** metric_map tags, optionally limited to some metrics. Seed rows read `('ns:Tag', 'metric', ...`. */
+function mappedTags(metrics?: Set<string>): Set<string> {
   const dir = path.join("supabase", "migrations");
   const sql = readdirSync(dir)
     .filter((f) => f.includes("metric_map"))
     .map((f) => readFileSync(path.join(dir, f), "utf8"))
     .join("\n");
-  return new Set([...sql.matchAll(/'((?:us-gaap|dei|ifrs-full):[A-Za-z0-9]+)'/g)].map((m) => m[1]!));
+  const pairs = [...sql.matchAll(/'((?:us-gaap|dei|ifrs-full):[A-Za-z0-9]+)',\s*'([a-z_]+)'/g)];
+  return new Set(pairs.filter((m) => !metrics || metrics.has(m[2]!)).map((m) => m[1]!));
 }
 
 function trimSubmissions(sub: Submissions): Submissions {
@@ -80,25 +96,48 @@ function trimSubmissions(sub: Submissions): Submissions {
 
 type RawFacts = { facts: Record<string, Record<string, unknown>> } & Record<string, unknown>;
 
-function trimFacts(raw: RawFacts, tags: Set<string>): RawFacts {
+type TagBody = { units: Record<string, { end: string }[]> } & Record<string, unknown>;
+
+function trimFacts(raw: RawFacts, tags: Set<string>, fromEnd?: string): RawFacts {
   const facts: Record<string, Record<string, unknown>> = {};
   for (const [ns, byTag] of Object.entries(raw.facts)) {
     for (const [tag, body] of Object.entries(byTag)) {
       if (!tags.has(`${ns}:${tag}`)) continue;
-      (facts[ns] ??= {})[tag] = body;
+      const b = body as TagBody;
+      const units = fromEnd
+        ? Object.fromEntries(Object.entries(b.units).map(([u, list]) => [u, list.filter((f) => f.end >= fromEnd)]))
+        : b.units;
+      (facts[ns] ??= {})[tag] = { ...b, units };
     }
   }
   return { ...raw, facts };
 }
 
+async function recordPeers(directory: ReturnType<typeof CompanyTickersSchema.parse>) {
+  const tags = mappedTags(COMPS_METRICS);
+  console.log(`comps tags: ${tags.size}; peers: ${PEERS.join(", ")}`);
+  for (const ticker of PEERS) {
+    const entry = Object.values(directory).find((v) => v.ticker === ticker);
+    if (!entry) throw new Error(`${ticker} not in company_tickers.json`);
+    const cik = padCik(entry.cik_str);
+    console.log(`${ticker} (CIK ${cik})`);
+    const sub = trimSubmissions(SubmissionsSchema.parse(await getJson(EDGAR_URLS.submissions(cik))));
+    write(EDGAR_URLS.submissions(cik), JSON.stringify(sub), true);
+    const facts = trimFacts((await getJson(EDGAR_URLS.companyFacts(cik))) as RawFacts, tags, PEER_FACTS_FROM);
+    write(EDGAR_URLS.companyFacts(cik), JSON.stringify(facts), true);
+  }
+}
+
 async function main() {
+  const directory = CompanyTickersSchema.parse(await getJson(EDGAR_URLS.companyTickers));
+  const wanted = Object.fromEntries(
+    Object.entries(directory).filter(([, v]) => ALL_TICKERS.includes(v.ticker) || PEERS.includes(v.ticker)),
+  );
+  write(EDGAR_URLS.companyTickers, JSON.stringify(wanted));
+  if (process.argv.includes("--peers")) return recordPeers(directory);
+
   const tags = mappedTags();
   console.log(`metric_map tags: ${tags.size}`);
-
-  const directory = CompanyTickersSchema.parse(await getJson(EDGAR_URLS.companyTickers));
-  const wanted = Object.fromEntries(Object.entries(directory).filter(([, v]) => ALL_TICKERS.includes(v.ticker)));
-  write(EDGAR_URLS.companyTickers, JSON.stringify(wanted));
-
   for (const ticker of tickers) {
     const entry = Object.values(wanted).find((v) => v.ticker === ticker);
     if (!entry) throw new Error(`${ticker} not in company_tickers.json`);

@@ -5,7 +5,8 @@ import type { FetchFn } from "./queue";
 
 /**
  * EDGAR fixtures mirror the request URL under fixtures/edgar/<host>/<path>. Filing documents
- * (non-JSON) are stored gzipped with a .gz suffix to keep the repo small.
+ * (non-JSON) are stored gzipped with a .gz suffix to keep the repo small. JSON may also be
+ * gzipped (<name>.json.gz); comps peers' fixtures are.
  */
 export const EDGAR_FIXTURES_DIR = path.join(process.cwd(), "fixtures", "edgar");
 
@@ -28,14 +29,18 @@ export function createEdgarFixtureFetch(root: string = EDGAR_FIXTURES_DIR): Fetc
   const fn = async (url: string) => {
     requests.push(url);
     const file = edgarFixturePath(url, root);
-    let buf: Buffer;
-    try {
-      buf = await readFile(file);
-    } catch {
-      throw new FixtureMissError(url);
-    }
     const isJson = file.endsWith(".json");
-    const body = isJson ? buf.toString("utf8") : gunzipSync(buf).toString("utf8");
+    let body: string;
+    try {
+      body = isJson ? (await readFile(file)).toString("utf8") : gunzipSync(await readFile(file)).toString("utf8");
+    } catch {
+      try {
+        if (!isJson) throw new Error("no fallback");
+        body = gunzipSync(await readFile(`${file}.gz`)).toString("utf8");
+      } catch {
+        throw new FixtureMissError(url);
+      }
+    }
     return new Response(body, {
       status: 200,
       headers: { "content-type": isJson ? "application/json" : "text/html" },

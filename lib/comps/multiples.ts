@@ -236,7 +236,11 @@ export function computeMultiples(c: CompanyInputs, kind: CompsKind): CompanyMult
       out.enterpriseValue = marketCap + (debt ?? 0) - (cash ?? 0) - sti;
     }
     out.evSales = ttmRevenue != null && ttmRevenue > 0 ? ratio(out.enterpriseValue, ttmRevenue) : null;
-    out.grossMargin = ttmRevenue != null && ttmRevenue > 0 ? ratio(basis?.value("gross_profit") ?? null, ttmRevenue) : null;
+    // Many filers (Alphabet, Amazon, Qualcomm) report cost of revenue but no gross-profit line.
+    const costOfRevenue = basis?.value("cost_of_revenue") ?? null;
+    const grossProfit =
+      basis?.value("gross_profit") ?? (ttmRevenue != null && costOfRevenue != null ? ttmRevenue - costOfRevenue : null);
+    out.grossMargin = ttmRevenue != null && ttmRevenue > 0 ? ratio(grossProfit, ttmRevenue) : null;
     out.operatingMargin = ttmRevenue != null && ttmRevenue > 0 ? ratio(basis?.value("operating_income") ?? null, ttmRevenue) : null;
     const priorRevenue = basis?.prior()?.value("revenue") ?? null;
     if (ttmRevenue != null && priorRevenue != null && priorRevenue > 0) out.revenueGrowth = ttmRevenue / priorRevenue - 1;

@@ -13,7 +13,10 @@ import type { Queryable } from "../db/client";
 import { COMP_SET_MAX_AGE_MS, compsLockKey, peerNeedsPrice } from "../ingest/comps";
 import { getRefreshEntry } from "../ingest/refresh-log";
 
-const FLOW_METRICS = ["revenue", "eps_diluted", "gross_profit", "operating_income", "net_income", "net_income_to_common", "shares_diluted_weighted"];
+const FLOW_METRICS = [
+  "revenue", "eps_diluted", "gross_profit", "cost_of_revenue", "operating_income", "net_income",
+  "net_income_to_common", "shares_diluted_weighted",
+];
 const INSTANT_METRICS = ["shares_outstanding", "long_term_debt", "cash_and_equivalents", "short_term_investments", "stockholders_equity", "preferred_equity"];
 
 export interface CompsData {

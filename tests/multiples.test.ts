@@ -76,6 +76,14 @@ describe("computeMultiples (standard)", () => {
     expect(computeMultiples(c, "standard")).toMatchObject({ shares: 21, marketCap: 630, notes: expect.arrayContaining(["shares_approx"]) });
   });
 
+  it("no gross-profit line: gross margin from revenue minus cost of revenue", () => {
+    const c = company();
+    c.quarters = c.quarters.flatMap((x) =>
+      x.metric === "gross_profit" ? [{ ...x, metric: "cost_of_revenue", value: 70 }] : [x],
+    );
+    expect(computeMultiples(c, "standard").grossMargin).toBeCloseTo(0.3); // (400 - 280) / 400
+  });
+
   it("losses: P/E is not meaningful, not negative", () => {
     const c = company();
     c.quarters = c.quarters.map((x) => (x.metric === "eps_diluted" ? { ...x, value: -0.2 } : x));

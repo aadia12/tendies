@@ -5,6 +5,12 @@
  *
  * Usage (live flag set for this command only):
  *   MARKETSTACK_LIVE=true pnpm record:marketstack AAPL,NVDA --confirm
+ *   MARKETSTACK_LIVE=true pnpm record:marketstack --latest --confirm
+ *     -> one /eod/latest call for every comps peer in lib/comps/manual-peers.ts,
+ *        saved to fixtures/marketstack/_latest.json
+ *
+ * Stop `pnpm dev` first: both use the local PGlite database (budget ledger), which allows one
+ * process at a time.
  *
  * Guards: requires MARKETSTACK_LIVE=true and --confirm, refuses to overwrite existing fixtures,
  * refuses batches that could exceed 1000 rows, and goes through the provider_calls budget
@@ -31,14 +37,46 @@ async function main() {
     import("../lib/providers/marketstack/types"),
   ]);
 
-  const tickers = (process.argv[2] ?? "").toUpperCase().split(",").filter(Boolean);
-  if (tickers.length === 0 || tickers.some((t) => !/^[A-Z.]{1,10}$/.test(t))) {
-    throw new Error("Usage: record:marketstack <TICKER[,TICKER...]> --confirm");
-  }
   if (!process.argv.includes("--confirm")) throw new Error("Refusing to spend a live call without --confirm");
-
   const env = getEnv();
   if (!env.MARKETSTACK_LIVE) throw new Error("MARKETSTACK_LIVE is not true; refusing to call the live API");
+
+  if (process.argv.includes("--latest")) {
+    const { MANUAL_PEER_SETS } = await import("../lib/comps/manual-peers");
+    const peers = [...new Set(Object.values(MANUAL_PEER_SETS).flatMap((s) => s.map((p) => p.ticker)))];
+    const file = path.join(client.FIXTURES_DIR, client.LATEST_FIXTURE);
+    if (existsSync(file)) throw new Error(`${file} already exists; not spending a call to overwrite it`);
+    const db = await getDb();
+    mkdirSync(".data", { recursive: true });
+    const backup = path.join(".data", `marketstack-raw-latest-${Date.now()}.json`);
+    let raw: unknown;
+    const live = client.createLiveMarketstackClient({
+      apiKey: env.MARKETSTACK_API_KEY ?? "",
+      db,
+      onRawResponse: (json) => {
+        raw = json;
+        writeFileSync(backup, JSON.stringify(json));
+      },
+    });
+    try {
+      const res = await live.getLatestBatch(peers);
+      const parsed = EodResponseSchema.parse(raw);
+      writeFileSync(file, JSON.stringify(parsed, null, 1) + "\n");
+      const missing = peers.filter((t) => (res.barsByTicker.get(t) ?? []).length === 0);
+      console.log(`${parsed.data.length} rows for ${peers.length} peers (pagination total ${parsed.pagination.total}) -> ${path.relative(process.cwd(), file)}`);
+      console.log(`missing: ${missing.length ? missing.join(", ") : "none"}`);
+    } finally {
+      console.log(`raw response backup: ${raw === undefined ? "(none)" : backup}`);
+      console.log(`Marketstack live calls this month (local ledger): ${await marketstackCallsThisMonth(db, new Date())}`);
+      await db.close();
+    }
+    return;
+  }
+
+  const tickers = (process.argv[2] ?? "").toUpperCase().split(",").filter(Boolean);
+  if (tickers.length === 0 || tickers.some((t) => !/^[A-Z.]{1,10}$/.test(t))) {
+    throw new Error("Usage: record:marketstack <TICKER[,TICKER...]> --confirm | --latest --confirm");
+  }
 
   const expectedRows = Math.ceil((env.MARKETSTACK_HISTORY_DAYS / 365) * TRADING_DAYS_PER_YEAR) * tickers.length;
   const allowShort = process.argv.includes("--short-history-ok");
