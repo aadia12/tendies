@@ -1,25 +1,30 @@
 import "server-only";
 import { after } from "next/server";
+import { manualPeerSource, type PeerSource } from "../comps/peer-sources";
 import { getDb } from "../db";
 import { getEnv } from "../env";
+import { buildComps } from "../ingest/comps";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
 import { waitForIngest } from "../ingest/lock";
 import { logger } from "../log";
 import { getEdgarClient } from "../providers/edgar/client";
 import { getMarketstackClient } from "../providers/marketstack/client";
+import { compsBuildError, compsNeedsBuild, readComps, type CompsView } from "./comps";
 import { checkFreshness } from "./freshness";
 import { readOverview, type OverviewData } from "./read-overview";
 
 const log = logger("data");
 
 export type TickerOverview =
-  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[] } & OverviewData)
+  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView } & OverviewData)
   | { ticker: string; status: "unsupported"; reason: string; detail: string }
   | { ticker: string; status: "not_found"; detail: string };
 
 export interface OverviewDeps extends IngestDeps {
   /** Runs work after the response is sent. Defaults to Next's `after()`. */
   schedule?: (task: () => Promise<unknown>) => void;
+  /** Where comp sets come from. Defaults to the hand-picked table. */
+  peerSource?: PeerSource;
 }
 
 /**
@@ -27,12 +32,14 @@ export interface OverviewDeps extends IngestDeps {
  * - Never-seen ticker: ingests synchronously (the only time a user waits on providers).
  * - Past its lazy-refresh threshold: returns cached data now and refreshes in the background.
  * - Otherwise: pure database read, no provider calls.
+ * Comps always build in the background; the card shows "building" until they land.
  */
 export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps): Promise<TickerOverview> {
   const d = deps ?? (await defaultDeps());
   const ticker = rawTicker.trim().toUpperCase();
   const now = d.now ?? (() => new Date());
   const historyDays = d.historyDays ?? 365;
+  const schedule = d.schedule ?? after;
 
   let data = await readOverview(d.db, ticker);
   if (!data) {
@@ -42,22 +49,59 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
     if (result.status === "busy") await waitForIngest(d.db, ticker);
     data = await readOverview(d.db, ticker);
     if (!data) throw new Error(`Ingest of ${ticker} finished but no data was stored`);
-    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], ...data };
+    const comps = await compsFor(ticker, data, d, now(), schedule);
+    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, ...data };
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
-  if (!freshness.stale) return { ticker, status: "fresh", warnings: [], ...data };
+  if (freshness.stale) {
+    schedule(async () => {
+      try {
+        const result = await ingestTicker(ticker, d);
+        log.info("background refresh", { ticker, status: result.status });
+      } catch (e) {
+        log.error("background refresh failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
+  const comps = await compsFor(ticker, data, d, now(), schedule);
+  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...data };
+}
 
-  const schedule = d.schedule ?? after;
-  schedule(async () => {
-    try {
-      const result = await ingestTicker(ticker, d);
-      log.info("background refresh", { ticker, status: result.status });
-    } catch (e) {
-      log.error("background refresh failed", { ticker, error: e instanceof Error ? e.message : String(e) });
-    }
-  });
-  return { ticker, status: "stale-refreshing", warnings: [], ...data };
+/** Reads the comps table and schedules a background build when one is due (stale-while-revalidate). */
+async function compsFor(
+  ticker: string,
+  data: OverviewData,
+  d: OverviewDeps,
+  now: Date,
+  schedule: (task: () => Promise<unknown>) => void,
+): Promise<CompsView> {
+  const source = d.peerSource ?? manualPeerSource;
+  const { company } = data;
+  const { needed, hasPeerSet } = await compsNeedsBuild(
+    d.db,
+    ticker,
+    { name: company.name, sicCode: company.sicCode, isBank: company.isBank },
+    source,
+    now,
+  );
+  if (!hasPeerSet) return { status: "no_peer_set" };
+
+  if (needed) {
+    schedule(async () => {
+      try {
+        const result = await buildComps(ticker, { ...d, peerSource: source });
+        log.info("comps build", { ticker, status: result.status });
+      } catch (e) {
+        log.error("comps build failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
+
+  const comps = await readComps(d.db, ticker, company.name, company.isBank);
+  if (comps) return { status: "ready", refreshing: needed, data: comps };
+  const error = await compsBuildError(d.db, ticker);
+  return error ? { status: "error", detail: error } : { status: "building" };
 }
 
 async function defaultDeps(): Promise<OverviewDeps> {
