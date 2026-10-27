@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AboutCompany, CompanyHeader, EarningsSummary } from "@/components/research/cards";
+import { CompsCard } from "@/components/research/comps-card";
 import { FilingsList } from "@/components/research/filings-list";
 import { FinancialsTable } from "@/components/research/financials-table";
 import { PriceChart } from "@/components/research/price-chart";
@@ -74,6 +75,8 @@ export default async function ResearchPage({ params }: Props) {
           </Card>
         </div>
       </div>
+
+      <CompsCard comps={o.comps} />
 
       <Card title="Latest filings" asOf={o.asOf.events ? `checked ${formatTimestampEt(o.asOf.events)}` : null}>
         <FilingsList events={o.events} />

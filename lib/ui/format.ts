@@ -84,6 +84,19 @@ export function formatTimestampEt(iso: string | null | undefined): string {
   return `${s} ET`;
 }
 
+/** 15.9× */
+export function formatMultiple(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)}×`;
+}
+
+/** 0.487 -> "48.7%", −0.237 -> "−23.7%" */
+export function formatPercent(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  const pct = Math.abs(v * 100);
+  return `${sign(v)}${pct >= 1000 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
 /** "Q4 FY25", "FY2025" */
 export function periodLabel(fiscalYear: number, fiscalPeriod: string): string {
   if (fiscalPeriod === "FY") return `FY${fiscalYear}`;

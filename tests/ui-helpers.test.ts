@@ -6,6 +6,8 @@ import {
   formatDate,
   formatMetric,
   formatMoney,
+  formatMultiple,
+  formatPercent,
   formatPerShare,
   formatPrice,
   formatTimestampEt,
@@ -30,6 +32,15 @@ describe("format", () => {
     expect(formatMetric("shares_outstanding", 14_840_000_000)).toBe("14.8B");
     expect(formatMetric("eps_diluted", 2.02)).toBe("$2.02");
     expect(formatMetric("revenue", 94_036_000_000)).toBe("$94.0B");
+  });
+
+  it("multiples and percents", () => {
+    expect(formatMultiple(15.94)).toBe("15.9×");
+    expect(formatMultiple(136.6)).toBe("137×");
+    expect(formatMultiple(null)).toBe("—");
+    expect(formatPercent(0.487)).toBe("48.7%");
+    expect(formatPercent(-0.237)).toBe("−23.7%");
+    expect(formatPercent(22.656)).toBe("2266%");
   });
 
   it("price change", () => {

@@ -42,8 +42,8 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | Data | v1 source | Cost | Later upgrade |
 | --- | --- | --- | --- |
 | Financial statements | EDGAR XBRL companyfacts | $0 | Intrinio normalized fundamentals, if tag mapping becomes a time sink |
-| Comps peer set | EDGAR SIC code + LLM-suggested peers, cached | $0 | Vendor peer lists |
-| Comps multiples (P/E, EV/Sales) | Computed: your price feed × EDGAR shares and financials | $0 extra | — |
+| Comps peer set | EDGAR SIC code + LLM-suggested peers, cached. Until the Claude API is connected, hand-picked sets (`method = 'manual'`, `lib/comps/manual-peers.ts`) for the test tickers. Peers must be U.S.-listed 10-K filers | $0 | Vendor peer lists |
+| Comps multiples (P/E, EV/Sales) | Computed on read: your price feed × EDGAR shares and financials. Peers' latest closes come from one batched `/eod/latest` call per comp set | $0 extra | — |
 | Earnings dates (past) | EDGAR 8-K Item 2.02 filing date | $0 | — |
 | Earnings dates (next) | Estimated from past cadence, labeled "est." | $0 | Vendor earnings calendar |
 | Earnings content | 8-K Exhibit 99.1 press release, AI-summarized | $0 | Licensed transcripts |
@@ -98,7 +98,7 @@ Sixteen tables in two groups: shared market data, cached once per ticker for all
 | `metric_map` | `source_tag` | `metric` (normalized name, e.g. `revenue`), `priority` | Normalizing XBRL tags |
 | `events` | `id` | `ticker`, `date`, `type` (`earnings`, `8k`, `periodic_filing`, `insider`, `press_release`, `news`), `title`, `source_url`, `accession_no`, `summary_id` | Chart markers, alerts |
 | `earnings` | `ticker`, `fiscal_year`, `fiscal_period` | `report_date`, `is_estimated_date`, `release_accession`, `revenue`, `eps_diluted`, `summary_id` | Chart, earnings card |
-| `comp_sets` | `ticker` | `peers[]`, `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
+| `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name + rationale per peer), `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
 | `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
 | `refresh_log` | `source`, `key` | `last_fetched_at`, `status`, `etag`, `error` | Cache scheduler |
 
@@ -133,7 +133,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | Earnings record | Never on a timer | New 8-K with Item 2.02 | — |
 | Next earnings date (est.) | Never on a timer | Recomputed after each earnings record | — |
 | Comp set (peers) | Quarterly | New 10-K | 90 days |
-| Comps multiples | Recomputed daily from prices (no LLM) | New financial facts | 1 trading day |
+| Comps multiples | Recomputed on every read from stored prices and facts (no LLM); peers' closes refreshed by one batched `/eod/latest` call | New financial facts | 1 trading day |
 | AI: comps narrative | Weekly, only if `input_hash` changed | New 10-K or 10-Q in peer set | 7 days |
 | AI: business model | Weekly, only if `input_hash` changed | New 10-K | 7 days |
 | AI: long/short arguments | Weekly, only if `input_hash` changed | New 10-K, 10-Q, or earnings | 7 days |
