@@ -17,7 +17,12 @@ export type FiscalPeriod = "Q1" | "Q2" | "Q3" | "Q4";
 
 export function parseFiscalYearEnd(mmdd: string | null | undefined): FiscalYearEnd {
   if (!mmdd || !/^\d{4}$/.test(mmdd)) return { month: 12, day: 31 };
-  return { month: Number(mmdd.slice(0, 2)), day: Number(mmdd.slice(2, 4)) };
+  const month = Number(mmdd.slice(0, 2));
+  const day = Number(mmdd.slice(2, 4));
+  // 52/53-week calendar-year filers whose latest year happened to end in early January
+  // (EDGAR reports e.g. Darling Ingredients as "0102") label that year by the prior December.
+  if (month === 1 && day <= 7) return { month: 12, day: 31 };
+  return { month, day };
 }
 
 export const nominalYearEnd = (fye: FiscalYearEnd, year: number) => ymdClamped(year, fye.month, fye.day);
