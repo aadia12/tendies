@@ -11,6 +11,8 @@ const SPEC_TABLES = [
   "profiles", "unlocks", "credit_ledger", "follows", "alert_deliveries",
   // added: Marketstack call budget
   "provider_calls",
+  // added: Claude API spend ledger
+  "llm_calls",
 ];
 
 let db: Db;

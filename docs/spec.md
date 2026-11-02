@@ -101,6 +101,7 @@ Sixteen tables in two groups: shared market data, cached once per ticker for all
 | `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name + rationale per peer), `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
 | `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
 | `refresh_log` | `source`, `key` | `last_fetched_at`, `status`, `etag`, `error` | Cache scheduler |
+| `llm_calls` | `id` | `month_key`, `purpose`, `ticker`, `model`, `prompt_version`, `input_hash`, `status`, `input_tokens`, `output_tokens`, `cost_micros` | Claude API spend ledger, monthly budget cap |
 
 ### Per-user records
 

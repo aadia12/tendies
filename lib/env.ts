@@ -14,6 +14,8 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().optional(),
   DEBUG_ROUTES: boolString,
   ANTHROPIC_API_KEY: z.string().optional(),
+  LLM_LIVE: boolString,
+  LLM_MONTHLY_BUDGET_USD: z.coerce.number().positive().default(2),
   NEXT_PUBLIC_SUPABASE_URL: z.string().optional(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
