@@ -9,6 +9,8 @@ const log = logger("search");
 
 export const MAX_SEARCH_CHARS = 60;
 const MAX_RESULTS = 8;
+/** Fetched before keeping one row per company: a bank can have a dozen preferred-share tickers. */
+const CANDIDATES_PER_RESULT = 5;
 /** Shorter queries would match a whole word or sit inside too many names to be useful. */
 const MIN_CHARS_FOR_WORD_MATCH = 3;
 
@@ -33,7 +35,8 @@ export interface SearchResult {
  * Best match first. The top tier is an exact ticker or a name's whole first word, whichever company
  * is larger, so "ford" finds Ford Motor (F) ahead of a small company whose ticker happens to be FORD.
  * Next come ticker and name prefixes, then a later word in the name, then a match ignoring spaces
- * ("jp morgan" finds JPMORGAN). Ties go to the larger company, using the SEC list's order.
+ * ("jp morgan" finds JPMORGAN). Ties go to the larger company, using the SEC list's order. Each
+ * company appears once, under its best-matching ticker, so "ford" isn't followed by F-PB and F-PC.
  */
 export async function searchDirectory(q: Queryable, raw: string, limit = MAX_RESULTS): Promise<SearchResult[]> {
   const query = raw.slice(0, MAX_SEARCH_CHARS);
@@ -42,9 +45,9 @@ export async function searchDirectory(q: Queryable, raw: string, limit = MAX_RES
   const asTicker = query.trim().toUpperCase().replace(/\./g, "-").replace(/[^A-Z0-9-]/g, "");
   const compact = words.replace(/ /g, "");
 
-  const rows = await q.query<SearchResult & Record<string, unknown>>(
-    `select ticker, name from (
-       select ticker, name, position, case
+  const rows = await q.query<Candidate>(
+    `select ticker, name, cik from (
+       select ticker, name, cik, position, case
          when ticker = $1 or (length($2) >= $4 and (search_name = $2 or search_name like $2 || ' %')) then 0
          when ($1 <> '' and ticker like $1 || '%') or search_name like $2 || '%' then 1
          when search_name like '% ' || $2 || '%' then 2
@@ -55,17 +58,29 @@ export async function searchDirectory(q: Queryable, raw: string, limit = MAX_RES
      where tier is not null
      order by tier, position
      limit $5`,
-    [asTicker, words, compact, MIN_CHARS_FOR_WORD_MATCH, limit],
+    [asTicker, words, compact, MIN_CHARS_FOR_WORD_MATCH, limit * CANDIDATES_PER_RESULT],
   );
 
   const aliased = compact.length >= MIN_CHARS_FOR_WORD_MATCH ? Object.keys(BRAND_ALIASES).filter((b) => b.startsWith(compact)).map((b) => BRAND_ALIASES[b]!) : [];
-  if (aliased.length === 0) return rows.map(toResult);
-  const brands = await q.query<SearchResult & Record<string, unknown>>("select ticker, name from ticker_directory where ticker = any($1::text[]) order by position", [aliased]);
-  const seen = new Set(brands.map((b) => b.ticker));
-  return [...brands, ...rows.filter((r) => !seen.has(r.ticker))].slice(0, limit).map(toResult);
+  const brands = aliased.length === 0 ? [] : await q.query<Candidate>("select ticker, name, cik from ticker_directory where ticker = any($1::text[]) order by position", [aliased]);
+  // An exact ticker still comes first: "goog" means GOOG, not the alias for "google".
+  const exact = brands.length > 0 ? rows.filter((r) => r.ticker === asTicker) : [];
+  return onePerCompany([...exact, ...brands, ...rows], limit);
 }
 
-const toResult = (r: SearchResult): SearchResult => ({ ticker: r.ticker, name: r.name });
+type Candidate = SearchResult & { cik: string } & Record<string, unknown>;
+
+function onePerCompany(rows: Candidate[], limit: number): SearchResult[] {
+  const seen = new Set<string>();
+  const out: SearchResult[] = [];
+  for (const r of rows) {
+    if (seen.has(r.cik)) continue;
+    seen.add(r.cik);
+    out.push({ ticker: r.ticker, name: r.name });
+    if (out.length === limit) break;
+  }
+  return out;
+}
 
 export interface CompanySearchDeps {
   db: Db;

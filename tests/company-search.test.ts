@@ -14,7 +14,7 @@ afterAll(async () => {
   await db.close();
 });
 
-const entry = (ticker: string, name: string): TickerEntry => ({ ticker, cik: "0000000001", name });
+const entry = (ticker: string, name: string): TickerEntry => ({ ticker, cik: ticker, name });
 const edgarWith = (entries: TickerEntry[]) => ({ listTickers: async () => entries }) as unknown as EdgarClient;
 const tickers = (rows: { ticker: string }[]) => rows.map((r) => r.ticker);
 
@@ -58,20 +58,26 @@ describe("the five test tickers", () => {
   });
 });
 
+const RANKING_LIST = [
+  ["AAPL", "Apple Inc."],
+  ["F", "FORD MOTOR CO"],
+  ["T", "AT&T INC"],
+  ["TMUS", "T-Mobile US, Inc."],
+  ["BRK-B", "BERKSHIRE HATHAWAY INC"],
+  ["MACY", "Macy's, Inc."],
+  ["KO", "COCA COLA CO"],
+  ["APP", "APPLOVIN CORP"],
+  ["APLE", "Apple Hospitality REIT, Inc."],
+  ["FORD", "FORWARD INDUSTRIES INC"],
+].map(([ticker, name], i) => ({ ticker: ticker!, name: name!, cik: String(i) }));
+
 describe("ranking", () => {
   beforeAll(async () => {
-    await seed([
-      entry("AAPL", "Apple Inc."),
-      entry("F", "FORD MOTOR CO"),
-      entry("T", "AT&T INC"),
-      entry("TMUS", "T-Mobile US, Inc."),
-      entry("BRK-B", "BERKSHIRE HATHAWAY INC"),
-      entry("MACY", "Macy's, Inc."),
-      entry("KO", "COCA COLA CO"),
-      entry("APP", "APPLOVIN CORP"),
-      entry("APLE", "Apple Hospitality REIT, Inc."),
-      entry("FORD", "FORWARD INDUSTRIES INC"),
-    ]);
+    await seed(RANKING_LIST);
+  });
+  beforeEach(async () => {
+    const [row] = await db.query<{ n: number }>("select count(*) as n from ticker_directory");
+    if (row?.n !== RANKING_LIST.length) await seed(RANKING_LIST);
   });
 
   it("the larger company wins between an exact ticker and a whole first word", async () => {
@@ -103,7 +109,22 @@ describe("ranking", () => {
     for (const q of ["", "   ", "...", "%", "_", "zzzzqqq"]) expect(await searchDirectory(db, q)).toEqual([]);
   });
 
+  it("shows each company once, under the ticker that best matches", async () => {
+    await seed([
+      { ticker: "JPM", cik: "1", name: "JPMORGAN CHASE & CO" },
+      { ticker: "JPM-PC", cik: "1", name: "JPMORGAN CHASE & CO" },
+      { ticker: "GOOGL", cik: "2", name: "Alphabet Inc." },
+      { ticker: "GOOG", cik: "2", name: "Alphabet Inc." },
+      { ticker: "JPST", cik: "3", name: "JPM Short Fund" },
+    ]);
+    expect(tickers(await searchDirectory(db, "jpmorgan"))).toEqual(["JPM"]);
+    expect(tickers(await searchDirectory(db, "alphabet"))).toEqual(["GOOGL"]);
+    expect(tickers(await searchDirectory(db, "goog"))).toEqual(["GOOG"]); // an exact ticker is still honored
+    expect(tickers(await searchDirectory(db, "JPM-PC"))).toEqual(["JPM-PC"]);
+  });
+
   it("caps how many it returns", async () => {
+    await seed([entry("AAA", "Alpha"), entry("ABB", "Beta"), entry("ACC", "Gamma")].map((e, i) => ({ ...e, cik: String(i) })));
     expect(await searchDirectory(db, "a", 2)).toHaveLength(2);
   });
 });
