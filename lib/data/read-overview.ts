@@ -2,10 +2,11 @@ import "server-only";
 import type { Queryable } from "../db/client";
 import { toEventSummary, type EventSummary } from "../ingest/event-summary";
 import { getRefreshEntry } from "../ingest/refresh-log";
+import { EVENT_PROMPT_VERSION } from "../llm/prompts/event";
 
 /** Metrics shown on the research page. Banks get P/B and ROE inputs instead of EV-style lines. */
 const CORE_METRICS = [
-  "revenue", "gross_profit", "operating_income", "net_income", "eps_diluted",
+  "revenue", "cost_of_revenue", "gross_profit", "operating_income", "net_income", "eps_diluted",
   "operating_cash_flow", "capex", "cash_and_equivalents", "total_assets", "total_liabilities",
   "stockholders_equity", "long_term_debt", "shares_outstanding",
 ];
@@ -91,7 +92,7 @@ export interface OverviewData {
   compSet: null;
 }
 
-type FactRow = {
+export type FactRow = {
   metric: string;
   period_type: string;
   period_end: string;
@@ -108,7 +109,7 @@ const prevQuarter = (fy: number, q: number) => (q === 1 ? [fy - 1, 4] : [fy, q -
  * Pivots facts into a continuous run of periods ending at the latest reported one. Periods the
  * company hasn't reported come back with null values, not as errors or gaps.
  */
-function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual"): PeriodValues[] {
+export function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual", count = kind === "annual" ? YEARS_SHOWN : QUARTERS_SHOWN): PeriodValues[] {
   const flows = facts.filter((f) => f.period_type === kind);
   const instantsByEnd = new Map<string, FactRow[]>();
   for (const f of facts) if (f.period_type === "instant") instantsByEnd.set(f.period_end, [...(instantsByEnd.get(f.period_end) ?? []), f]);
@@ -120,11 +121,11 @@ function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual"):
 
   const labels: [number, string][] = [];
   if (kind === "annual") {
-    for (let i = YEARS_SHOWN - 1; i >= 0; i--) labels.push([latest.fiscal_year - i, "FY"]);
+    for (let i = count - 1; i >= 0; i--) labels.push([latest.fiscal_year - i, "FY"]);
   } else {
     let [fy, q] = [latest.fiscal_year, Number(latest.fiscal_period.slice(1))];
     const run: [number, number][] = [];
-    for (let i = 0; i < QUARTERS_SHOWN; i++) {
+    for (let i = 0; i < count; i++) {
       run.unshift([fy, q]);
       [fy, q] = prevQuarter(fy, q);
     }
@@ -149,12 +150,13 @@ function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual"):
 
 type EventRow = {
   id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null;
-  summary_content: { headline: string; summary: string; key_points: string[]; partial?: boolean } | null;
+  summary_content: { headline: string; summary: string; partial?: boolean } | null;
   summary_generated_at: string | null;
+  summary_prompt_version: string | null;
 };
 
 const EVENT_COLUMNS = `e.id, e.date, e.type, e.title, e.source_url, e.accession_no,
-  s.content_json as summary_content, s.generated_at as summary_generated_at`;
+  s.content_json as summary_content, s.generated_at as summary_generated_at, s.prompt_version as summary_prompt_version`;
 
 const toEventItem = (e: EventRow): EventItem => ({
   id: e.id,
@@ -163,7 +165,7 @@ const toEventItem = (e: EventRow): EventItem => ({
   title: e.title,
   sourceUrl: e.source_url,
   accessionNo: e.accession_no,
-  summary: e.summary_content ? toEventSummary(e.summary_content, e.summary_generated_at!) : null,
+  summary: e.summary_content && e.summary_prompt_version === EVENT_PROMPT_VERSION ? toEventSummary(e.summary_content, e.summary_generated_at!) : null,
 });
 
 /**

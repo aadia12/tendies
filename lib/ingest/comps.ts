@@ -78,22 +78,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
     if (kept.length < MIN_PEERS) warnings.push(`Only ${kept.length} usable peers.`);
 
     // 2. Latest close for every peer that needs one, in ONE metered call.
-    const needPrice: string[] = [];
-    for (const p of kept) if (await peerNeedsPrice(db, p.ticker, now())) needPrice.push(p.ticker);
-    let priced = 0;
-    if (needPrice.length > 0) {
-      try {
-        const res = await deps.marketstack.getLatestBatch(needPrice);
-        for (const t of needPrice) tracker.record("marketstack", `eod-latest:${t}`, "ok", null, null);
-        await db.tx(async (q) => {
-          for (const t of needPrice) priced += await upsertPriceBars(q, t, res.barsByTicker.get(t) ?? [], res.source);
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        for (const t of needPrice) tracker.record("marketstack", `eod-latest:${t}`, "error", null, msg);
-        warnings.push(`Peer prices not refreshed: ${msg}`);
-      }
-    }
+    const { priced, needPrice } = await pricePeers(kept.map((p) => p.ticker), deps, tracker, warnings, now());
 
     // 3. The comp set itself.
     await upsertRows(
@@ -124,6 +109,51 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
   }
 }
 
+/** One batched latest-price call for whichever of these tickers are due. No call if none are. */
+async function pricePeers(tickers: string[], deps: CompsDeps, tracker: FetchTracker, warnings: string[], now: Date): Promise<{ priced: number; needPrice: string[] }> {
+  const { db } = deps;
+  const needPrice: string[] = [];
+  for (const t of tickers) if (await peerNeedsPrice(db, t, now)) needPrice.push(t);
+  let priced = 0;
+  if (needPrice.length > 0) {
+    try {
+      const res = await deps.marketstack.getLatestBatch(needPrice);
+      for (const t of needPrice) tracker.record("marketstack", `eod-latest:${t}`, "ok", null, null);
+      await db.tx(async (q) => {
+        for (const t of needPrice) priced += await upsertPriceBars(q, t, res.barsByTicker.get(t) ?? [], res.source);
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      for (const t of needPrice) tracker.record("marketstack", `eod-latest:${t}`, "error", null, msg);
+      warnings.push(`Peer prices not refreshed: ${msg}`);
+    }
+  }
+  return { priced, needPrice };
+}
+
+export type AddPeerResult =
+  | { status: "ok"; ticker: string; name: string; hasPrice: boolean }
+  | { status: "rejected"; ticker: string; reason: string };
+
+/**
+ * Readies a ticker a reader typed into the Comps tab: same validation and light ingest as a comps
+ * peer, plus its latest close if due. Limited by data freshness, so a repeat add costs nothing.
+ */
+export async function addPeer(rawTicker: string, deps: CompsDeps): Promise<AddPeerResult> {
+  const ticker = rawTicker.trim().toUpperCase();
+  const now = deps.now ?? (() => new Date());
+  const reason = await ensurePeerIngested(deps.db, ticker, deps, now());
+  if (reason) return { status: "rejected", ticker, reason };
+  const tracker = new FetchTracker(now);
+  await pricePeers([ticker], deps, tracker, [], now());
+  await tracker.flush(deps.db);
+  const [row] = await deps.db.query<{ name: string; has_price: boolean }>(
+    "select name, exists (select 1 from price_bars p where p.ticker = t.ticker) as has_price from tickers t where ticker = $1",
+    [ticker],
+  );
+  return { status: "ok", ticker, name: row?.name ?? ticker, hasPrice: row?.has_price ?? false };
+}
+
 async function previousRejections(db: Queryable, ticker: string, method: string, now: Date): Promise<Set<string>> {
   const [row] = await db.query<{ peers: string[]; requested_peers: string[]; method: string; updated_at: string }>(
     "select peers, requested_peers, method, updated_at from comp_sets where ticker = $1",
@@ -139,7 +169,7 @@ async function previousRejections(db: Queryable, ticker: string, method: string,
  * if usable. A peer whose ingest fails is dropped from this build (and retried on the next one)
  * rather than failing the whole comp set.
  */
-async function ensurePeerIngested(db: Queryable, peer: string, deps: CompsDeps, now: Date): Promise<string | null> {
+export async function ensurePeerIngested(db: Queryable, peer: string, deps: CompsDeps, now: Date): Promise<string | null> {
   // The ingest row (not the submissions fetch) marks a complete run: a run that fails partway
   // still logs its successful submissions fetch.
   const lastIngest = await getRefreshEntry(db, "ingest", peer);

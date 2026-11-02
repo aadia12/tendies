@@ -15,15 +15,14 @@ const PURPOSE = "event_summary";
 export interface EventSummary {
   headline: string;
   summary: string;
-  keyPoints: string[];
   /** The source was long, and only its first part was summarized. */
   partial: boolean;
   generatedAt: string;
 }
 
 /** content_json of an event or earnings summary row -> what the page shows. */
-export function toEventSummary(content: { headline: string; summary: string; key_points: string[]; partial?: boolean }, generatedAt: string): EventSummary {
-  return { headline: content.headline, summary: content.summary, keyPoints: content.key_points, partial: content.partial ?? false, generatedAt };
+export function toEventSummary(content: { headline: string; summary: string; partial?: boolean }, generatedAt: string): EventSummary {
+  return { headline: content.headline, summary: content.summary, partial: content.partial ?? false, generatedAt };
 }
 
 export type EventSummaryResult =
@@ -45,7 +44,7 @@ const lockKey = (eventId: string) => `ai-event:${eventId}`;
 
 /**
  * Writes an event's summary the first time someone opens it, then serves that copy forever
- * (spec: generated once, never refreshed). Generating on demand means credits go only to filings
+ * (spec: generated once, never refreshed, apart from a prompt change). Generating on demand means credits go only to filings
  * people actually read. An earnings event's summary also links to its earnings record.
  */
 export async function summarizeEvent(eventId: string, deps: EventSummaryDeps): Promise<EventSummaryResult> {
@@ -54,10 +53,10 @@ export async function summarizeEvent(eventId: string, deps: EventSummaryDeps): P
 
   const [event] = await db.query<{
     ticker: string; date: string; type: string; title: string; accession_no: string | null;
-    summary_content: { headline: string; summary: string; key_points: string[]; partial?: boolean } | null; summary_generated_at: string | null;
+    summary_content: { headline: string; summary: string; partial?: boolean } | null; summary_generated_at: string | null; summary_prompt_version: string | null;
     form: string | null; primary_document: string | null; cik: string; company: string;
   }>(
-    `select e.ticker, e.date, e.type, e.title, e.accession_no, s.content_json as summary_content, s.generated_at as summary_generated_at,
+    `select e.ticker, e.date, e.type, e.title, e.accession_no, s.content_json as summary_content, s.generated_at as summary_generated_at, s.prompt_version as summary_prompt_version,
             f.form, f.primary_document, t.cik, t.name as company
      from events e
      join tickers t using (ticker)
@@ -67,7 +66,8 @@ export async function summarizeEvent(eventId: string, deps: EventSummaryDeps): P
     [eventId],
   );
   if (!event) return { status: "not_found" };
-  if (event.summary_content) return { status: "ready", summary: toEventSummary(event.summary_content, event.summary_generated_at!) };
+  // A summary from an older prompt is rewritten once; otherwise a summary is never refreshed.
+  if (event.summary_content && event.summary_prompt_version === EVENT_PROMPT_VERSION) return { status: "ready", summary: toEventSummary(event.summary_content, event.summary_generated_at!) };
   if (!event.accession_no || !event.form || !event.primary_document) return { status: "unavailable", detail: UNAVAILABLE };
 
   if (!(await claimIngest(db, lockKey(eventId), now()))) return { status: "busy" };

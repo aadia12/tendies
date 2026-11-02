@@ -46,13 +46,6 @@ export function EventSummary({ eventId, initial }: { eventId: string; initial: S
     <div className="mt-2 border-l border-line pl-3">
       <p className="text-sm font-medium text-ink">{summary.headline}</p>
       <p className="mt-1 text-sm text-body">{summary.summary}</p>
-      {summary.keyPoints.length > 0 && (
-        <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-body">
-          {summary.keyPoints.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      )}
       <p className="mt-2 text-xs text-muted">
         AI summary of the filing, as of {formatDate(summary.generatedAt)}.
         {summary.partial && " The filing is long, so this covers only its first part."} {AI_DISCLAIMER}

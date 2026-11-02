@@ -4,6 +4,8 @@ import { manualPeerSource, type PeerSource } from "../comps/peer-sources";
 import { getDb } from "../db";
 import { getEnv } from "../env";
 import { buildComps } from "../ingest/comps";
+import { aboutSummaryDue, generateAboutSummary, readAboutSummary } from "../ingest/about-summary";
+import { businessMetricsDue, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
 import { compsAnalysisDue, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
 import { waitForIngest } from "../ingest/lock";
@@ -18,8 +20,16 @@ import { readOverview, type OverviewData } from "./read-overview";
 
 const log = logger("data");
 
+export type AboutAiView = { status: "ready"; description: string; generatedAt: string } | { status: "pending" } | { status: "unavailable" };
+export type BusinessMetricsView = { status: "ready"; data: BusinessMetrics } | { status: "pending" } | { status: "unavailable" };
+
+interface AiExtras {
+  aboutAi: AboutAiView;
+  businessMetrics: BusinessMetricsView;
+}
+
 export type TickerOverview =
-  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView } & OverviewData)
+  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView } & AiExtras & OverviewData)
   | { ticker: string; status: "unsupported"; reason: string; detail: string }
   | { ticker: string; status: "not_found"; detail: string };
 
@@ -40,7 +50,7 @@ export interface OverviewDeps extends IngestDeps {
  * Comps always build in the background; the card shows "building" until they land.
  */
 export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps): Promise<TickerOverview> {
-  const d = deps ?? (await defaultDeps());
+  const d = deps ?? (await defaultOverviewDeps());
   const ticker = rawTicker.trim().toUpperCase();
   const now = d.now ?? (() => new Date());
   const historyDays = d.historyDays ?? 365;
@@ -55,7 +65,8 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
     data = await readOverview(d.db, ticker);
     if (!data) throw new Error(`Ingest of ${ticker} finished but no data was stored`);
     const comps = await compsFor(ticker, data, d, now(), schedule);
-    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, ...data };
+    const extras = await aiExtrasFor(ticker, data, d, now(), schedule);
+    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, ...extras, ...data };
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
@@ -75,7 +86,8 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
     });
   }
   const comps = await compsFor(ticker, data, d, now(), schedule, refreshDone);
-  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...data };
+  const extras = await aiExtrasFor(ticker, data, d, now(), schedule, refreshDone);
+  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...extras, ...data };
 }
 
 /** Reads the comps table and schedules a background build when one is due (stale-while-revalidate). */
@@ -132,6 +144,45 @@ async function compsFor(
   return error ? { status: "error", detail: error } : { status: "building" };
 }
 
+/** The plain-English description and business metrics: read what's stored, and write what's due in the background. */
+async function aiExtrasFor(
+  ticker: string,
+  data: OverviewData,
+  d: OverviewDeps,
+  now: Date,
+  schedule: (task: () => Promise<unknown>) => void,
+  refreshDone: Promise<void> = Promise.resolve(),
+): Promise<AiExtras> {
+  const { llm } = d;
+  const name = data.company.name;
+  const aboutDue = !!llm && (await aboutSummaryDue(d.db, ticker, now));
+  const metricsDue = !!llm && (await businessMetricsDue(d.db, ticker, now));
+
+  if (llm && (aboutDue || metricsDue)) {
+    schedule(async () => {
+      await refreshDone;
+      const jobs = [
+        { job: "about", run: () => generateAboutSummary(ticker, name, { db: d.db, llm, now: d.now }) },
+        { job: "business metrics", run: () => generateBusinessMetrics(ticker, name, { db: d.db, edgar: d.edgar, llm, now: d.now }) },
+      ];
+      for (const { job, run } of jobs) {
+        try {
+          await run();
+        } catch (e) {
+          log.warn("AI job failed", { ticker, job, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+    });
+  }
+
+  const about = await readAboutSummary(d.db, ticker);
+  const metrics = await readBusinessMetrics(d.db, ticker);
+  return {
+    aboutAi: about ? { status: "ready", ...about } : aboutDue ? { status: "pending" } : { status: "unavailable" },
+    businessMetrics: metrics ? { status: "ready", data: metrics } : metricsDue ? { status: "pending" } : { status: "unavailable" },
+  };
+}
+
 async function analysisView(d: OverviewDeps, ticker: string, comps: CompsData, due: boolean): Promise<CompsAnalysisView> {
   const analysis = await readCompsAnalysis(d.db, ticker);
   if (analysis) return { status: "ready", analysis };
@@ -139,7 +190,7 @@ async function analysisView(d: OverviewDeps, ticker: string, comps: CompsData, d
   return due ? { status: "pending" } : { status: "unavailable" };
 }
 
-async function defaultDeps(): Promise<OverviewDeps> {
+export async function defaultOverviewDeps(): Promise<OverviewDeps> {
   const db = await getDb();
   return {
     db,

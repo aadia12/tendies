@@ -1,5 +1,7 @@
+import type { AboutAiView } from "@/lib/data/get-ticker-overview";
 import type { OverviewData } from "@/lib/data/read-overview";
-import { formatChange, formatDate, formatMoney, formatPerShare, formatPrice, periodLabel } from "@/lib/ui/format";
+import { AI_DISCLAIMER } from "@/lib/disclaimer";
+import { companyName, formatChange, formatDate, formatMoney, formatPerShare, formatPrice, periodLabel } from "@/lib/ui/format";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -26,7 +28,7 @@ export function CompanyHeader({ data, refreshing }: { data: OverviewData; refres
             <span className="border border-line px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-muted">Bank</span>
           )}
         </div>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{company.name}</h1>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{companyName(company.name)}</h1>
         {fyeMonth && <p className="mt-1 text-xs text-muted">Fiscal year ends in {fyeMonth}</p>}
       </div>
       {last && (
@@ -48,7 +50,7 @@ export function CompanyHeader({ data, refreshing }: { data: OverviewData; refres
 }
 
 export function EarningsSummary({ earnings }: { earnings: OverviewData["earnings"] }) {
-  const past = earnings.past.slice(0, 6);
+  const past = earnings.past;
   return (
     <div>
       {earnings.next && (
@@ -107,8 +109,29 @@ const SOURCE_LABEL: Record<string, string> = {
   "S-1/A": "the amended S-1 (Business)",
 };
 
-export function AboutCompany({ about }: { about: OverviewData["about"] }) {
+export function AboutCompany({ about, ai }: { about: OverviewData["about"]; ai: AboutAiView }) {
   if (!about) return <p className="text-sm text-muted">No business description on file yet.</p>;
+  if (ai.status === "ready") {
+    return (
+      <div>
+        <div className="space-y-3 text-sm leading-relaxed text-ink">
+          {ai.description.split("\n\n").map((p, i) => (
+            <p key={i}>{p}</p>
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          AI summary of {SOURCE_LABEL[about.form] ?? about.form}, filed {formatDate(about.filingDate)}.{" "}
+          {about.docUrl && (
+            <a href={about.docUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+              Read the filing ↗
+            </a>
+          )}{" "}
+          {AI_DISCLAIMER}
+        </p>
+      </div>
+    );
+  }
+  if (ai.status === "pending") return <p className="text-sm text-muted">Writing a plain-English description…</p>;
   return (
     <div>
       <blockquote className="space-y-3 border-l-2 border-line pl-3 text-sm leading-relaxed text-body">

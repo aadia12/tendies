@@ -16,7 +16,7 @@ import { getRefreshEntry } from "../ingest/refresh-log";
 
 const FLOW_METRICS = [
   "revenue", "eps_diluted", "gross_profit", "cost_of_revenue", "operating_income", "net_income",
-  "net_income_to_common", "shares_diluted_weighted",
+  "net_income_to_common", "shares_diluted_weighted", "depreciation_amortization",
 ];
 const INSTANT_METRICS = ["shares_outstanding", "long_term_debt", "cash_and_equivalents", "short_term_investments", "stockholders_equity", "preferred_equity"];
 
@@ -37,6 +37,8 @@ export type CompsAnalysisView =
   | { status: "ready"; analysis: CompsAnalysis }
   | { status: "pending" }
   | { status: "insufficient_data" }
+  /** The reader changed the peers; analyses are written for the stored set only. */
+  | { status: "custom" }
   | { status: "unavailable" };
 
 export type CompsView =
@@ -92,29 +94,39 @@ async function loadInputs(q: Queryable, tickers: string[], names: Map<string, st
   return out;
 }
 
-/** The comps table for a ticker, computed on read from stored facts and prices. Null if no comp set yet. */
-export async function readComps(q: Queryable, ticker: string, targetName: string, isBank: boolean): Promise<CompsData | null> {
-  const set = await readCompSet(q, ticker);
-  if (!set) return null;
+/**
+ * The comps table for a ticker, computed on read from stored facts and prices. Null if no comp set
+ * yet. `customPeers` swaps in a reader's own peers (the Comps tab) without changing the stored set.
+ */
+export async function readComps(q: Queryable, ticker: string, targetName: string, isBank: boolean, customPeers?: string[]): Promise<CompsData | null> {
+  const stored = await readCompSet(q, ticker);
+  if (!stored && !customPeers) return null;
+  const peers = customPeers ?? stored!.peers;
+  const details = stored?.peer_details ?? [];
   const kind: CompsKind = isBank ? "bank" : "standard";
-  const names = new Map<string, string>([[ticker, targetName], ...set.peer_details.map((p) => [p.ticker, p.name] as [string, string])]);
-  const inputs = await loadInputs(q, [ticker, ...set.peers], names);
+  const tickerNames = await q.query<{ ticker: string; name: string }>("select ticker, name from tickers where ticker = any($1::text[])", [peers]);
+  const names = new Map<string, string>([
+    ...tickerNames.map((r) => [r.ticker, r.name] as [string, string]),
+    ...details.map((p) => [p.ticker, p.name] as [string, string]),
+    [ticker, targetName],
+  ]);
+  const inputs = await loadInputs(q, [ticker, ...peers], names);
 
   const target = computeMultiples(inputs.get(ticker)!, kind);
-  const peers = set.peers.map((p) => ({
+  const peerRows = peers.map((p) => ({
     ...computeMultiples(inputs.get(p)!, kind),
-    rationale: set.peer_details.find((d) => d.ticker === p)?.rationale ?? "",
+    rationale: details.find((d) => d.ticker === p)?.rationale ?? "",
   }));
-  const { medians, vsMedian } = summarize(target, peers, kind);
-  const dates = [target, ...peers].map((r) => r.priceDate).filter((d): d is string => !!d).sort();
+  const { medians, vsMedian } = summarize(target, peerRows, kind);
+  const dates = [target, ...peerRows].map((r) => r.priceDate).filter((d): d is string => !!d).sort();
 
   return {
-    method: set.method,
-    updatedAt: set.updated_at,
+    method: customPeers ? "custom" : stored!.method,
+    updatedAt: stored?.updated_at ?? new Date(0).toISOString(),
     kind,
     columns: columnsFor(kind),
     target,
-    peers,
+    peers: peerRows,
     medians,
     vsMedian,
     asOf: dates[0] ?? null,
@@ -145,6 +157,42 @@ export async function compsNeedsBuild(
   if (now.getTime() - Date.parse(set.updated_at) > COMP_SET_MAX_AGE_MS) return { needed: true, hasPeerSet: true };
   for (const p of set.peers) if (await peerNeedsPrice(q, p, now)) return { needed: true, hasPeerSet: true };
   return { needed: false, hasPeerSet: true };
+}
+
+const MAX_CUSTOM_PEERS = 10;
+
+/** ?peers=MSFT,GOOGL -> ["MSFT", "GOOGL"], without bad symbols, duplicates, or the company itself. Null if absent. */
+export function parsePeerParam(param: string | undefined, ticker: string): string[] | null {
+  if (param === undefined) return null;
+  const tickers = param
+    .split(",")
+    .map((t) => t.trim().toUpperCase())
+    .filter((t) => /^[A-Z.\-]{1,10}$/.test(t) && t !== ticker);
+  return [...new Set(tickers)].slice(0, MAX_CUSTOM_PEERS);
+}
+
+/**
+ * What the Comps tab shows: the regular view with no `wanted` list, otherwise a table of the
+ * reader's picks (only tickers already stored; the Add button readies new ones). An AI analysis
+ * belongs to the stored peer set, so a custom table shows the plain comparison instead.
+ */
+export async function readCustomComps(
+  q: Queryable,
+  ticker: string,
+  name: string,
+  isBank: boolean,
+  wanted: string[] | null,
+  regular: CompsView,
+): Promise<{ view: CompsView; defaultPeers: string[]; peers: string[] }> {
+  const defaultPeers = (await readCompSet(q, ticker))?.peers ?? [];
+  if (regular.status === "building" || regular.status === "error") return { view: regular, defaultPeers, peers: defaultPeers };
+  const isRegular = wanted === null || (wanted.length === defaultPeers.length && wanted.every((p, i) => p === defaultPeers[i]));
+  if (isRegular && regular.status === "ready") return { view: regular, defaultPeers, peers: defaultPeers };
+
+  const known = await q.query<{ ticker: string }>("select ticker from tickers where ticker = any($1::text[])", [wanted ?? []]);
+  const peers = (wanted ?? []).filter((p) => known.some((k) => k.ticker === p));
+  const data = await readComps(q, ticker, name, isBank, peers);
+  return { view: { status: "ready", refreshing: false, data: data!, analysis: { status: "custom" } }, defaultPeers, peers };
 }
 
 export async function compsBuildError(q: Queryable, ticker: string): Promise<string | null> {

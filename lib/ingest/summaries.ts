@@ -2,7 +2,7 @@ import "server-only";
 import type { Queryable } from "../db/client";
 import type { LlmResult } from "../llm/client";
 
-export type SummaryKind = "earnings" | "event" | "comps";
+export type SummaryKind = "business_model" | "earnings" | "event" | "comps" | "key_metrics";
 
 /** Every summary row records its input_hash, model, and prompt_version. */
 export async function insertSummary<T>(

@@ -31,8 +31,7 @@ async function latestAnalysis(q: Queryable, ticker: string): Promise<StoredAnaly
 export async function readCompsAnalysis(q: Queryable, ticker: string): Promise<CompsAnalysis | null> {
   const row = await latestAnalysis(q, ticker);
   if (!row) return null;
-  const { summary, bulls, bears } = row.content_json;
-  return { summary, bulls, bears, generatedAt: row.generated_at };
+  return { summary: row.content_json.summary, generatedAt: row.generated_at };
 }
 
 /**

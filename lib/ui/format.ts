@@ -106,7 +106,10 @@ export function periodLabel(fiscalYear: number, fiscalPeriod: string): string {
 const PER_SHARE = new Set(["eps_diluted", "eps_basic", "dividends_per_share"]);
 const SHARE_COUNTS = new Set(["shares_outstanding", "shares_basic_weighted", "shares_diluted_weighted"]);
 
+const PERCENTAGES = new Set(["gross_margin", "operating_margin", "net_margin"]);
+
 export function formatMetric(metric: string, v: number | null | undefined): string {
+  if (PERCENTAGES.has(metric)) return formatPercent(v);
   if (PER_SHARE.has(metric)) return formatPerShare(v);
   if (SHARE_COUNTS.has(metric)) return formatShares(v);
   return formatMoney(v);
@@ -114,28 +117,77 @@ export function formatMetric(metric: string, v: number | null | undefined): stri
 
 export const METRIC_LABELS: Record<string, string> = {
   revenue: "Revenue",
+  cost_of_revenue: "Cost of sales",
   gross_profit: "Gross profit",
+  gross_margin: "Gross margin",
+  research_and_development: "Research and development",
+  sga: "Sales, general and admin costs",
+  operating_expenses: "Operating expenses",
   operating_income: "Operating income",
+  operating_margin: "Operating margin",
+  interest_expense: "Interest paid on debt",
+  income_tax: "Income tax",
   net_income: "Net income",
-  eps_diluted: "EPS (diluted)",
+  net_margin: "Net margin",
+  eps_diluted: "Earnings per share",
+  eps_basic: "Earnings per share (basic)",
+  shares_diluted_weighted: "Average shares (diluted)",
+  shares_basic_weighted: "Average shares (basic)",
   operating_cash_flow: "Operating cash flow",
   capex: "Capital expenditures",
-  cash_and_equivalents: "Cash & equivalents",
+  depreciation_amortization: "Depreciation and amortization",
+  stock_based_comp: "Stock-based pay",
+  share_repurchases: "Share buybacks",
+  dividends_paid: "Dividends paid",
+  dividends_per_share: "Dividends per share",
+  cash_and_equivalents: "Cash",
+  short_term_investments: "Short-term investments",
+  total_current_assets: "Current assets",
   total_assets: "Total assets",
+  total_current_liabilities: "Current liabilities",
   total_liabilities: "Total liabilities",
   stockholders_equity: "Shareholders' equity",
   long_term_debt: "Long-term debt",
   shares_outstanding: "Shares outstanding",
-  total_net_revenue: "Total net revenue",
+  total_net_revenue: "Total revenue",
   net_interest_income: "Net interest income",
-  noninterest_income: "Noninterest income",
-  provision_for_credit_losses: "Provision for credit losses",
-  noninterest_expense: "Noninterest expense",
-  net_income_to_common: "Net income to common",
+  noninterest_income: "Fee and other income",
+  provision_for_credit_losses: "Set aside for bad loans",
+  noninterest_expense: "Operating costs",
+  net_income_to_common: "Net income to common shareholders",
   total_deposits: "Deposits",
-  loans_net: "Loans, net",
-  preferred_equity: "Preferred equity",
+  loans_net: "Loans",
+  preferred_equity: "Preferred stock",
 };
+
+/** One plain-English line shown with a metric. */
+export const METRIC_HELP: Record<string, string> = {
+  revenue: "The money the company brought in from customers.",
+  cost_of_revenue: "What it cost to make or deliver what the company sold.",
+  gross_profit: "Revenue left after the direct cost of what was sold.",
+  gross_margin: "The share of each sales dollar left after the direct cost of what was sold.",
+  operating_income: "Profit from running the business, before interest and taxes.",
+  operating_margin: "The share of each sales dollar left after the costs of running the business.",
+  net_income: "The profit left after all costs, interest, and taxes.",
+  net_margin: "The share of each sales dollar kept as profit after everything.",
+  eps_diluted: "Net income divided by the number of shares, counting shares that could be issued.",
+  operating_cash_flow: "Cash the business actually generated from its day-to-day operations.",
+  capex: "Cash spent on long-term assets like buildings and equipment.",
+  depreciation_amortization: "The cost of long-term assets, spread out over the years they're used.",
+  long_term_debt: "Money the company owes that's due more than a year from now.",
+  stockholders_equity: "What would be left for shareholders if the company paid off everything it owes.",
+  net_interest_income: "What a bank earns on loans minus what it pays on deposits.",
+  noninterest_income: "What a bank earns outside of lending, such as fees and trading.",
+  provision_for_credit_losses: "Money a bank sets aside for loans it expects won't be repaid.",
+  total_deposits: "Money customers keep at the bank.",
+  loans_net: "Money the bank has lent out, less what it expects to lose.",
+};
+
+/** "MICROSOFT CORP" -> "Microsoft Corp". SEC names are often all caps; mixed-case names stay as they are. */
+export function companyName(name: string): string {
+  if (name !== name.toUpperCase()) return name;
+  return name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
 
 export const metricLabel = (metric: string) => METRIC_LABELS[metric] ?? metric.replace(/_/g, " ");
 

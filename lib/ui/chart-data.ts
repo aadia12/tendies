@@ -8,8 +8,8 @@ export const CHART_RANGES: ChartRange[] = ["1M", "3M", "6M", "YTD", "1Y"];
 export const MARKER_TYPES = ["earnings", "8k", "periodic_filing", "insider"] as const;
 export type MarkerType = (typeof MARKER_TYPES)[number];
 
-/** Form 4s are numerous; they start hidden so earnings and 8-Ks stay readable. */
-export const DEFAULT_MARKER_TYPES: MarkerType[] = ["earnings", "8k", "periodic_filing"];
+/** 10-Ks and 10-Qs land right after earnings, and Form 4s are numerous, so both start hidden. */
+export const DEFAULT_MARKER_TYPES: MarkerType[] = ["earnings", "8k"];
 
 export interface Bar {
   date: string;
@@ -27,7 +27,8 @@ export interface MarkerSpec {
   id: string;
   time: string;
   position: "aboveBar" | "belowBar";
-  shape: "circle" | "square" | "arrowUp" | "arrowDown";
+  /** "triangle" isn't a library shape; the chart draws those itself. */
+  shape: "circle" | "square" | "triangle";
   color: string;
   size: number;
   text?: string;
@@ -64,7 +65,7 @@ export function groupEventsByBar(events: EventItem[], barDates: string[], types:
 const STYLE: Record<MarkerType, Omit<MarkerSpec, "id" | "time">> = {
   earnings: { position: "aboveBar", shape: "circle", color: THEME.accent, size: 1.4, text: "E" },
   "8k": { position: "aboveBar", shape: "square", color: THEME.ink, size: 1 },
-  periodic_filing: { position: "belowBar", shape: "arrowUp", color: THEME.muted, size: 1 },
+  periodic_filing: { position: "belowBar", shape: "triangle", color: THEME.muted, size: 1 },
   insider: { position: "belowBar", shape: "circle", color: THEME.faint, size: 0.6 },
 };
 

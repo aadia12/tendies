@@ -38,7 +38,7 @@ export interface CompanyInputs {
 
 export type CompsKind = "standard" | "bank";
 
-export const STANDARD_COLUMNS = ["marketCap", "evSales", "pe", "grossMargin", "operatingMargin", "revenueGrowth"] as const;
+export const STANDARD_COLUMNS = ["marketCap", "evSales", "evEbitda", "pe", "grossMargin", "operatingMargin", "revenueGrowth"] as const;
 export const BANK_COLUMNS = ["marketCap", "pe", "pb", "roe"] as const;
 export type MultipleKey = (typeof STANDARD_COLUMNS)[number] | (typeof BANK_COLUMNS)[number];
 
@@ -49,6 +49,7 @@ export type Note =
   | "ttm_annual"
   | "ttm_unavailable"
   | "eps_not_positive"
+  | "ebitda_not_positive"
   | "ev_partial"
   | "roe_point_in_time"
   | "growth_unavailable";
@@ -68,6 +69,7 @@ export interface CompanyMultiples {
   ttmBasis: "quarters" | "annual" | null;
   pe: number | null;
   evSales: number | null;
+  evEbitda: number | null;
   grossMargin: number | null;
   operatingMargin: number | null;
   revenueGrowth: number | null;
@@ -217,6 +219,7 @@ export function computeMultiples(c: CompanyInputs, kind: CompsKind): CompanyMult
     ttmBasis: basis?.kind ?? null,
     pe,
     evSales: null,
+    evEbitda: null,
     grossMargin: null,
     operatingMargin: null,
     revenueGrowth: null,
@@ -236,6 +239,14 @@ export function computeMultiples(c: CompanyInputs, kind: CompsKind): CompanyMult
       out.enterpriseValue = marketCap + (debt ?? 0) - (cash ?? 0) - sti;
     }
     out.evSales = ttmRevenue != null && ttmRevenue > 0 ? ratio(out.enterpriseValue, ttmRevenue) : null;
+    // EBITDA = operating income + depreciation and amortization, which come from the cash-flow statement.
+    const operatingIncome = basis?.value("operating_income") ?? null;
+    const depreciation = basis?.value("depreciation_amortization") ?? null;
+    if (operatingIncome != null && depreciation != null) {
+      const ebitda = operatingIncome + depreciation;
+      if (ebitda > 0) out.evEbitda = ratio(out.enterpriseValue, ebitda);
+      else notes.push("ebitda_not_positive");
+    }
     // Many filers (Alphabet, Amazon, Qualcomm) report cost of revenue but no gross-profit line.
     const costOfRevenue = basis?.value("cost_of_revenue") ?? null;
     const grossProfit =
@@ -280,7 +291,7 @@ export const columnsFor = (kind: CompsKind): readonly MultipleKey[] => (kind ===
 export function summarize(target: CompanyMultiples, peers: CompanyMultiples[], kind: CompsKind) {
   const cols = columnsFor(kind);
   const medians = Object.fromEntries(cols.map((k) => [k, median(peers.map((p) => p[k]))])) as Record<MultipleKey, number | null>;
-  const valuation: MultipleKey[] = kind === "bank" ? ["pe", "pb"] : ["evSales", "pe"];
+  const valuation: MultipleKey[] = kind === "bank" ? ["pe", "pb"] : ["evSales", "evEbitda", "pe"];
   const vsMedian = Object.fromEntries(
     valuation.map((k) => {
       const t = target[k];

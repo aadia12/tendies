@@ -23,6 +23,7 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EventSummary } from "@/components/research/event-summary";
+import { TriangleMarkers } from "@/components/research/triangle-markers";
 import { ToggleGroup } from "@/components/ui/controls";
 import type { EventItem } from "@/lib/data/read-overview";
 import {
@@ -44,6 +45,7 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const trianglesRef = useRef<TriangleMarkers | null>(null);
   const groupsRef = useRef<Map<string, EventItem[]>>(new Map());
 
   const [range, setRange] = useState<ChartRange>("1Y");
@@ -88,6 +90,9 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
     });
     series.setData(points);
     markersRef.current = createSeriesMarkers(series, []);
+    const triangles = new TriangleMarkers(THEME.muted);
+    series.attachPrimitive(triangles);
+    trianglesRef.current = triangles;
 
     chart.subscribeClick((p: MouseEventParams<Time>) => {
       const id = typeof p.hoveredObjectId === "string" ? p.hoveredObjectId : typeof p.time === "string" ? p.time : null;
@@ -104,14 +109,18 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
       chart.remove();
       chartRef.current = null;
       markersRef.current = null;
+      trianglesRef.current = null;
     };
   }, [points]);
 
   // Markers follow the type toggles.
   useEffect(() => {
     groupsRef.current = groups;
-    markersRef.current?.setMarkers(buildMarkers(groups) as SeriesMarker<Time>[]);
-  }, [groups]);
+    const markers = buildMarkers(groups);
+    markersRef.current?.setMarkers(markers.filter((m) => m.shape !== "triangle") as SeriesMarker<Time>[]);
+    const valueAt = new Map(points.map((p) => [p.time, p.value]));
+    trianglesRef.current?.setPoints(markers.filter((m) => m.shape === "triangle").map((m) => ({ time: m.time, value: valueAt.get(m.time) ?? 0 })));
+  }, [groups, points]);
 
   // Visible window follows the range buttons.
   useEffect(() => {

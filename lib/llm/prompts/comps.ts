@@ -3,31 +3,24 @@ import { z } from "zod";
 import type { CompanyMultiples, MultipleKey } from "../../comps/multiples";
 import type { CompsData } from "../../data/comps";
 
-export const COMPS_PROMPT_VERSION = "comps-2";
+export const COMPS_PROMPT_VERSION = "comps-3";
 /** Output ceiling, thinking included. */
-export const COMPS_MAX_TOKENS = 2_000;
+export const COMPS_MAX_TOKENS = 1_500;
 
-export const CompsAnalysisSchema = z.object({
-  summary: z.string(),
-  bulls: z.string(),
-  bears: z.string(),
-});
+export const CompsAnalysisSchema = z.object({ summary: z.string() });
 export type CompsAnalysisContent = z.infer<typeof CompsAnalysisSchema>;
 
-export const COMPS_SYSTEM = `You write the short comps analysis on a stock research page for retail investors. You get a table of valuation and profitability figures for one company and its peers.
+export const COMPS_SYSTEM = `You explain how a company is valued against its peers to someone new to investing, on a stock research page. You get valuation and profitability figures for the company and its peers.
 
-Return:
-- summary: at most 2 sentences and 60 words on where the company sits against its peers and what stands out.
-- bulls: one sentence of at most 35 words starting exactly "Bulls argue", giving the case investors make for the company's position.
-- bears: one sentence of at most 35 words starting exactly "Bears point to", giving the case against.
+Return summary: 2 or 3 short sentences, at most 60 words.
+- First, say whether it trades at a premium or discount to its peers on its most telling valuation measure, using the percentage given, such as "Apple trades at about a 98% premium to its peers on price-to-earnings (39.9 vs. 20.1)." Mention a second measure only if it tells a different story.
+- Then give the likely reasoning from the other figures: "Investors may be willing to pay more because..." for a premium, or "Investors may be paying less because..." for a discount. If the figures don't explain it, say so.
 
 Rules:
-- Use only the figures provided. Compare them directly and pick the two or three that matter most rather than listing many.
-- Don't calculate new ratios or invent combined metrics. Write large dollar amounts as a reader would, such as $5.07 trillion.
-- A null value means the figure isn't available. Don't guess it, and don't read meaning into its absence. pe_not_meaningful means losses over the last twelve months.
+- Use everyday words. Write out measures in plain terms, such as "price-to-earnings" or "price-to-book". For an enterprise value measure, say "enterprise value to EBITDA, a measure of what the whole business is worth against its operating profit".
+- Use only the figures provided, and don't calculate new ones. A null value means the figure isn't available, so don't mention it. pe_not_meaningful means losses over the last twelve months.
 - Don't bring in news, products, management, or events from outside these figures.
-- Write for the reader of a research page. Don't mention a table, data fields, or nulls. Name metrics in plain terms, such as "price-to-earnings" or "return on equity".
-- Attribute views to investors. Never recommend buying or selling, and never state as your own conclusion that a stock is cheap, expensive, or mispriced.
+- Offer the reasoning as what investors may be thinking. Never recommend buying or selling, and never say yourself that a stock is cheap, expensive, or mispriced.
 - Plain text only, with no markdown.`;
 
 const sig = (v: number | null) => (v == null ? null : Number(v.toPrecision(3)));
@@ -36,6 +29,7 @@ const pct = (v: number | null) => (v == null ? null : sig(v * 100));
 const FIELD: Record<MultipleKey, { name: string; value: (v: number | null) => number | null }> = {
   marketCap: { name: "market_cap_usd_billions", value: (v) => (v == null ? null : sig(v / 1e9)) },
   evSales: { name: "ev_to_sales", value: sig },
+  evEbitda: { name: "ev_to_ebitda", value: sig },
   pe: { name: "pe", value: sig },
   pb: { name: "price_to_book", value: sig },
   roe: { name: "roe_pct", value: pct },
@@ -68,7 +62,7 @@ export function compsAnalysisInput(data: CompsData) {
     peers: data.peers.map((p) => ({ ...row(data, p), why_a_peer: p.rationale })),
     peer_median: figures(data.columns, data.medians),
     premium_or_discount_to_median_pct: Object.fromEntries(
-      data.columns.filter((k) => k !== "marketCap").map((k) => [FIELD[k].name, pct(data.vsMedian[k] ?? null)]),
+      (Object.keys(data.vsMedian) as MultipleKey[]).map((k) => [FIELD[k].name, pct(data.vsMedian[k] ?? null)]),
     ),
   };
 }

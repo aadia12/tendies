@@ -30,7 +30,7 @@ const PEERS = [...new Set(Object.values(MANUAL_PEER_SETS).flatMap((set) => set.m
 /** Metrics lib/comps/multiples reads (plus total_net_revenue, which feeds bank revenue). */
 const COMPS_METRICS = new Set([
   "revenue", "total_net_revenue", "eps_diluted", "gross_profit", "cost_of_revenue", "operating_income", "net_income",
-  "net_income_to_common", "shares_diluted_weighted", "shares_outstanding", "long_term_debt",
+  "net_income_to_common", "shares_diluted_weighted", "shares_outstanding", "long_term_debt", "depreciation_amortization",
   "cash_and_equivalents", "short_term_investments", "stockholders_equity", "preferred_equity",
 ]);
 const PEER_FACTS_FROM = "2022-01-01";

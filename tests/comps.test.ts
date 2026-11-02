@@ -70,7 +70,7 @@ describe("AAPL vs. devices and ecosystem peers", () => {
   it("standard metrics, with a sane P/E range for mega-cap tech", () => {
     const c = comps.get("AAPL")!;
     expect(c.kind).toBe("standard");
-    expect(c.columns).toEqual(["marketCap", "evSales", "pe", "grossMargin", "operatingMargin", "revenueGrowth"]);
+    expect(c.columns).toEqual(["marketCap", "evSales", "evEbitda", "pe", "grossMargin", "operatingMargin", "revenueGrowth"]);
     expect(c.target.pe).toBeGreaterThan(15);
     expect(c.target.pe).toBeLessThan(80);
     const msft = c.peers.find((p) => p.ticker === "MSFT")!;

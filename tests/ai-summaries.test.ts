@@ -12,15 +12,21 @@ import { extractTenQMdna, htmlToLines } from "@/lib/ingest/sections";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type LlmClient, type LlmRequest, type LlmTransport } from "@/lib/llm/client";
 import { compsAnalysisBasis, compsAnalysisInput, compsAnalyzable, compsPrompt } from "@/lib/llm/prompts/comps";
-import { EVENT_SYSTEM } from "@/lib/llm/prompts/event";
+import { EVENT_PROMPT_VERSION, EVENT_SYSTEM } from "@/lib/llm/prompts/event";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
 const TICKERS = ["AAPL", "NVDA", "GPRE", "SPCX", "JPM"] as const;
 const DAY = 24 * 60 * 60 * 1000;
 
-const EVENT_JSON = JSON.stringify({ headline: "Results reported", summary: "The company reported results.", key_points: ["Revenue rose"] });
-const COMPS_JSON = JSON.stringify({ summary: "Sits above peers.", bulls: "Bulls argue margins justify it.", bears: "Bears point to the premium." });
+const EVENT_JSON = JSON.stringify({ headline: "Results reported", summary: "The company reported results." });
+const COMPS_JSON = JSON.stringify({ summary: "Trades at a premium to its peers. Investors may be willing to pay more because margins are higher." });
+const REPLIES: Record<string, string> = {
+  comps_analysis: COMPS_JSON,
+  event_summary: EVENT_JSON,
+  business_model: JSON.stringify({ description: "It makes things.\n\nIt sells them." }),
+  business_metrics: JSON.stringify({ metrics: [] }),
+};
 
 /** A fake model: records every request, so tests can see what would have been sent and billed. */
 function fakeLlm(db: Db, now: () => Date = () => FIXED_NOW, reply?: LlmTransport) {
@@ -29,7 +35,7 @@ function fakeLlm(db: Db, now: () => Date = () => FIXED_NOW, reply?: LlmTransport
     requests.push(req);
     if (reply) return reply(req);
     return {
-      text: req.purpose === "comps_analysis" ? COMPS_JSON : EVENT_JSON,
+      text: REPLIES[req.purpose] ?? EVENT_JSON,
       stopReason: "end_turn",
       refusalCategory: null,
       model: req.tier === "deep" ? "claude-sonnet-5-5" : "claude-haiku-5-5",
@@ -115,7 +121,7 @@ describe("summarizeEvent", () => {
     const { llm, requests } = fakeLlm(db);
     const e = await latestEvent("AAPL", "earnings");
     const result = await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
-    expect(result).toMatchObject({ status: "ready", summary: { headline: "Results reported", keyPoints: ["Revenue rose"], partial: false } });
+    expect(result).toMatchObject({ status: "ready", summary: { headline: "Results reported", partial: false } });
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ tier: "fast", system: EVENT_SYSTEM });
     expect(requests[0]!.prompt).toContain("<filing>");
@@ -124,7 +130,7 @@ describe("summarizeEvent", () => {
       "select kind, model, prompt_version, input_hash from ai_summaries s join events e on e.summary_id = s.id where e.id = $1",
       [e.id],
     );
-    expect(row).toMatchObject({ kind: "earnings", model: "claude-haiku-5-5", prompt_version: "event-1" });
+    expect(row).toMatchObject({ kind: "earnings", model: "claude-haiku-5-5", prompt_version: EVENT_PROMPT_VERSION });
     expect(row!.input_hash).toHaveLength(64);
     expect(await countRows(db, "earnings", "ticker = 'AAPL' and summary_id is not null")).toBe(1);
   });
@@ -139,6 +145,16 @@ describe("summarizeEvent", () => {
     expect(again.status).toBe("ready");
     expect(requests).toHaveLength(1);
     expect(deps.edgarRequests).toHaveLength(edgarCalls);
+  });
+
+  it("a summary from an older prompt is rewritten once", async () => {
+    const { llm, requests } = fakeLlm(db);
+    const e = await latestEvent("AAPL", "earnings");
+    await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
+    await db.query("update ai_summaries set prompt_version = 'event-1' where kind = 'earnings'");
+    await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
+    await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
+    expect(requests).toHaveLength(2);
   });
 
   it("two opens at once spend once", async () => {
@@ -200,7 +216,7 @@ describe("comps analysis", () => {
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("generated");
     expect(requests[0]).toMatchObject({ tier: "deep" });
     expect(JSON.parse(requests[0]!.prompt)).toMatchObject({ company: { ticker: "AAPL" }, peers: [{ ticker: "NVDA", why_a_peer: "why NVDA" }, {}, {}] });
-    expect(await readCompsAnalysis(db, "AAPL")).toMatchObject({ bulls: expect.stringContaining("Bulls argue"), bears: expect.stringContaining("Bears point to") });
+    expect(await readCompsAnalysis(db, "AAPL")).toMatchObject({ summary: expect.stringContaining("premium") });
 
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("skipped");
     expect(requests).toHaveLength(1);
@@ -238,7 +254,7 @@ describe("comps analysis", () => {
   });
 
   it("a table with only market caps isn't analyzed (a recent IPO like SPCX)", () => {
-    const bare = { ...comps.target, evSales: null, pe: null, grossMargin: null, operatingMargin: null, revenueGrowth: null };
+    const bare = { ...comps.target, evSales: null, evEbitda: null, pe: null, grossMargin: null, operatingMargin: null, revenueGrowth: null };
     expect(compsAnalyzable({ ...comps, target: bare })).toBe(false);
     expect(compsAnalyzable(comps)).toBe(true);
   });
@@ -251,7 +267,7 @@ describe("comps analysis", () => {
     try {
       await getTickerOverview("AAPL", { ...fixtureDeps(db), peerSource: source, llm, schedule: (t) => void tasks.push(t) });
       for (const t of tasks) await t();
-      expect(requests).toHaveLength(0);
+      expect(requests.filter((r) => r.purpose === "comps_analysis")).toHaveLength(0);
     } finally {
       await releaseIngest(db, compsLockKey("AAPL"), FIXED_NOW, { status: "ok" });
     }
@@ -264,16 +280,17 @@ describe("comps analysis", () => {
     const tasks: (() => Promise<unknown>)[] = [];
     const overview = await getTickerOverview("AAPL", { ...fixtureDeps(db, stale), peerSource: source, llm, schedule: (t) => void tasks.push(t) });
     expect(overview.status).toBe("stale-refreshing");
-    expect(tasks).toHaveLength(2);
+    expect(tasks.length).toBeGreaterThanOrEqual(2);
 
-    let analysisFinished = false;
-    const analysis = tasks[1]!().then(() => (analysisFinished = true));
+    const [refresh, ...aiTasks] = tasks;
+    let aiFinished = false;
+    const ai = Promise.all(aiTasks.map((t) => t())).then(() => (aiFinished = true));
     await new Promise((r) => setTimeout(r, 50));
-    expect(analysisFinished).toBe(false); // held until the refresh task settles
+    expect(aiFinished).toBe(false); // held until the refresh task settles
     expect(requests).toHaveLength(0);
-    await tasks[0]!();
-    await analysis;
-    expect(requests).toHaveLength(1);
+    await refresh!();
+    await ai;
+    expect(requests.filter((r) => r.purpose === "comps_analysis")).toHaveLength(1);
   });
 
   it("the page shows pending, then the analysis, and never builds it with AI off", async () => {
@@ -289,7 +306,7 @@ describe("comps analysis", () => {
     const first = await getTickerOverview("AAPL", { ...base, llm });
     expect(first.status !== "not_found" && first.status !== "unsupported" && first.comps).toMatchObject({ analysis: { status: "pending" } });
     for (const t of tasks) await t();
-    expect(requests).toHaveLength(1);
+    expect(requests.filter((r) => r.purpose === "comps_analysis")).toHaveLength(1);
 
     const second = await getTickerOverview("AAPL", { ...base, llm });
     expect(second.status !== "not_found" && second.status !== "unsupported" && second.comps).toMatchObject({ analysis: { status: "ready" } });
