@@ -34,6 +34,8 @@ export interface TickerEntry {
 export interface EdgarClient {
   /** Ticker -> CIK directory (cached in memory for 24h). */
   lookupTicker(ticker: string): Promise<TickerEntry | null>;
+  /** The whole directory in the SEC's order, which runs roughly largest company first. */
+  listTickers(): Promise<TickerEntry[]>;
   getSubmissions(cik: string): Promise<FetchedJson<Submissions>>;
   /** null when the company has no XBRL financial data (404). */
   getCompanyFacts(cik: string): Promise<FetchedJson<CompanyFacts> | null>;
@@ -52,21 +54,29 @@ export function createEdgarClient(queue: EdgarQueue): EdgarClient {
     return { json: await res.json(), etag: res.headers.get("etag") };
   }
 
+  async function loadDirectory(): Promise<Map<string, TickerEntry>> {
+    if (!directory || Date.now() - directory.at > DIRECTORY_TTL_MS) {
+      const got = await getJson(EDGAR_URLS.companyTickers);
+      if (!got) throw new EdgarHttpError(EDGAR_URLS.companyTickers, 404);
+      const parsed = CompanyTickersSchema.parse(got.json);
+      const byTicker = new Map<string, TickerEntry>();
+      for (const row of Object.values(parsed)) {
+        const t = row.ticker.toUpperCase();
+        // The file lists a company's primary ticker first; keep the first CIK seen per ticker.
+        if (!byTicker.has(t)) byTicker.set(t, { ticker: t, cik: padCik(row.cik_str), name: row.title });
+      }
+      directory = { at: Date.now(), byTicker };
+    }
+    return directory.byTicker;
+  }
+
   return {
     async lookupTicker(ticker) {
-      if (!directory || Date.now() - directory.at > DIRECTORY_TTL_MS) {
-        const got = await getJson(EDGAR_URLS.companyTickers);
-        if (!got) throw new EdgarHttpError(EDGAR_URLS.companyTickers, 404);
-        const parsed = CompanyTickersSchema.parse(got.json);
-        const byTicker = new Map<string, TickerEntry>();
-        for (const row of Object.values(parsed)) {
-          const t = row.ticker.toUpperCase();
-          // The file lists a company's primary ticker first; keep the first CIK seen per ticker.
-          if (!byTicker.has(t)) byTicker.set(t, { ticker: t, cik: padCik(row.cik_str), name: row.title });
-        }
-        directory = { at: Date.now(), byTicker };
-      }
-      return directory.byTicker.get(ticker.toUpperCase()) ?? null;
+      return (await loadDirectory()).get(ticker.toUpperCase()) ?? null;
+    },
+
+    async listTickers() {
+      return [...(await loadDirectory()).values()];
     },
 
     async getSubmissions(cik) {

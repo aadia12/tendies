@@ -1,6 +1,13 @@
 import "server-only";
-import { addDays } from "../calendar/dates";
-import { classifyDuration, fiscalLabel, type DurationKind, type FiscalYearEnd } from "../calendar/fiscal";
+import { addDays, daysBetween } from "../calendar/dates";
+import {
+  classifyDuration,
+  fiscalLabel,
+  fiscalYearFor,
+  nominalYearEnd,
+  type DurationKind,
+  type FiscalYearEnd,
+} from "../calendar/fiscal";
 import type { Queryable } from "../db/client";
 import type { CompanyFacts } from "../providers/edgar/types";
 import { upsertRows } from "./upsert";
@@ -53,6 +60,29 @@ interface Candidate {
 const isBetter = (a: Candidate, b: Candidate) =>
   a.priority !== b.priority ? a.priority < b.priority : a.filed !== b.filed ? a.filed > b.filed : a.accn > b.accn;
 
+/** 52/53-week years can start or end a couple of weeks off the nominal fiscal year end. */
+const FISCAL_ALIGNMENT_DAYS = 14;
+
+/**
+ * Full-year and year-to-date durations must line up with the company's fiscal calendar:
+ * a ~12-month period must END at a fiscal year end, and 6- or 9-month periods must START at a
+ * fiscal year start. Some 10-Qs also report trailing-twelve-month columns (Amazon's cash-flow
+ * statement does); those would otherwise pass for a fiscal year and corrupt derived quarters.
+ * Quarters (~3 months) can fall anywhere.
+ */
+function alignedToFiscalYear(start: string, end: string, fye: FiscalYearEnd): boolean {
+  const kind = classifyDuration(start, end);
+  if (kind === "annual") {
+    const fy = fiscalYearFor(end, fye);
+    return Math.abs(daysBetween(nominalYearEnd(fye, fy), end)) <= FISCAL_ALIGNMENT_DAYS;
+  }
+  if (kind === "ytd_h1" || kind === "ytd_9m") {
+    const fy = fiscalYearFor(end, fye);
+    return Math.abs(daysBetween(nominalYearEnd(fye, fy - 1), start) - 1) <= FISCAL_ALIGNMENT_DAYS;
+  }
+  return true;
+}
+
 /** Weighted-average share counts aren't additive, so quarters can't be derived by subtraction. */
 const isAdditive = (unit: string) => unit !== "shares";
 
@@ -73,7 +103,7 @@ export function normalizeFacts(cf: CompanyFacts, map: MetricMapRow[], fye: Fisca
       if (!ACCEPTED_FORMS.has(f.form)) continue;
       let kind: Candidate["kind"] | null;
       if (m.period_kind === "instant") kind = f.start ? null : "instant";
-      else kind = f.start ? classifyDuration(f.start, f.end) : null;
+      else kind = f.start && alignedToFiscalYear(f.start, f.end, fye) ? classifyDuration(f.start, f.end) : null;
       if (!kind) continue;
 
       const c: Candidate = {

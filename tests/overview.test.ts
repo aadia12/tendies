@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { PeerSource } from "@/lib/comps/peer-sources";
 import type { Db } from "@/lib/db/client";
 import { getTickerOverview, type OverviewDeps, type TickerOverview } from "@/lib/data/get-ticker-overview";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
@@ -12,10 +13,13 @@ afterAll(async () => {
   await db.close();
 });
 
+/** These tests cover ingest freshness; comps scheduling has its own tests (comps.test.ts). */
+const noPeers: PeerSource = { method: "manual", pick: async () => null };
+
 function deps(now: Date = FIXED_NOW) {
   const tasks: (() => Promise<unknown>)[] = [];
   const base = fixtureDeps(db, now);
-  const d: OverviewDeps = { ...base, schedule: (t) => void tasks.push(t) };
+  const d: OverviewDeps = { ...base, peerSource: noPeers, schedule: (t) => void tasks.push(t) };
   return { d, tasks, base };
 }
 
@@ -37,6 +41,28 @@ describe("getTickerOverview", () => {
     expect(o.events).toHaveLength(50);
     expect(o.sections.map((s) => s.section)).toEqual(["10K_1A_risk", "10K_1_business", "10K_7_mdna"]);
     expect(o.earnings.next).toMatchObject({ fiscalYear: 2026, fiscalPeriod: "Q4", isEstimated: true });
+  });
+
+  it("returns every event in the price window for chart markers, oldest first", async () => {
+    const o = ok(await getTickerOverview("AAPL", deps().d));
+    const dates = o.chartEvents.map((e) => e.date);
+    expect(dates[0]! >= o.prices.bars[0]!.date).toBe(true);
+    expect([...dates].sort()).toEqual(dates);
+    const types = new Set(o.chartEvents.map((e) => e.type));
+    expect([...types].sort()).toEqual(["8k", "earnings", "insider", "periodic_filing"]);
+    // Bars start 2025-10-27, so the FY2025 Q4 release (Oct 30) is inside the window.
+    expect(o.chartEvents.filter((e) => e.type === "earnings").map((e) => e.date)).toEqual([
+      "2025-10-30", "2026-01-29", "2026-04-30", "2026-07-30",
+    ]);
+  });
+
+  it("quotes the opening of the 10-K business section for the About card", async () => {
+    const o = ok(await getTickerOverview("AAPL", deps().d));
+    expect(o.about).toMatchObject({ form: "10-K", filingDate: "2025-10-31" });
+    expect(o.about!.text).toMatch(/^The Company designs, manufactures and markets smartphones/);
+    expect(o.about!.text.length).toBeGreaterThan(400);
+    expect(o.about!.text.length).toBeLessThanOrEqual(1400);
+    expect(o.about!.docUrl).toMatch(/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/320193\//);
   });
 
   it("has an as-of date for every card", async () => {
@@ -101,6 +127,8 @@ describe("getTickerOverview", () => {
     expect(o.financials.annual).toEqual([]);
     expect(o.sections.every((s) => s.form === "424B4")).toBe(true);
     expect(o.prices.bars[0]!.date).toBe("2026-06-12");
+    expect(o.about).toMatchObject({ form: "424B4", filingDate: "2026-06-12" });
+    expect(o.about!.text.length).toBeGreaterThan(400);
   });
 
   it("JPM: bank metrics in the financials", async () => {

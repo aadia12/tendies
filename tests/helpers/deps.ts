@@ -31,6 +31,10 @@ export function fixtureDeps(db: Db, now: Date = FIXED_NOW): TestDeps {
       marketstackCalls.push(`${ts.join(",")} ${from}..${to}`);
       return inner.getEodBatch(ts, from, to);
     },
+    getLatestBatch: (ts) => {
+      marketstackCalls.push(`latest ${ts.join(",")}`);
+      return inner.getLatestBatch(ts);
+    },
   };
   return {
     db,

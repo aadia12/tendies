@@ -46,10 +46,11 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
   - Every request must send `User-Agent: ${SEC_USER_AGENT}`.
   - Route all EDGAR calls through a single throttled queue, capped at 8 requests/second. The SEC limit is 10.
 - **Marketstack** handles end-of-day prices.
-  - The current key is on the free tier: **100 requests per month total**. Treat every call as precious.
+  - The current key is on the free tier: **100 requests per month total**, non-commercial use only. Treat every request as precious.
+  - **Marketstack bills one request per ticker in a call, not one per call.** A call for 5 tickers uses 5 requests, so batching saves no quota.
   - Fetch the full date range for a ticker in one call, store it, and afterwards only fetch new days.
   - In dev and tests, read from fixtures in `fixtures/marketstack/`. Only call the live API when `MARKETSTACK_LIVE=true`.
-  - Log every live call with a running monthly count, and refuse to call once it reaches 90.
+  - Log every live call with a running monthly request count, and refuse any call that would take it past 90.
 - **v1 has no paid news feed.** Chart markers come from EDGAR events: 8-K items, earnings releases (8-K Item 2.02 / Exhibit 99.1), 10-K/10-Q filings, and Form 4.
 
 ## Secrets
@@ -62,6 +63,8 @@ MARKETSTACK_LIVE=false
 MARKETSTACK_HISTORY_DAYS=365
 SEC_USER_AGENT="Tendies aadi.agrawal05@gmail.com"
 ANTHROPIC_API_KEY=
+LLM_LIVE=false
+LLM_MONTHLY_BUDGET_USD=2
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
@@ -71,6 +74,7 @@ DEBUG_ROUTES=false
 
 - `DATABASE_URL` is the Supabase Postgres connection string (transaction pooler) used by server code. When it's unset in local dev, the app uses PGlite in `.data/pglite`, migrated automatically.
 - `MARKETSTACK_HISTORY_DAYS` sets the first price backfill. The free tier allows 365.
+- `LLM_LIVE=true` allows live Claude calls. Tests never make them. `LLM_MONTHLY_BUDGET_USD` is a hard cap checked against the `llm_calls` ledger before each call.
 - `DEBUG_ROUTES=true` enables `/api/debug/*` in production. It is always on in dev.
 
 Never put a key in client code, a fixture, a test, a log line, or a commit.

@@ -16,8 +16,17 @@
   --radius-3xl: 0;
   --radius-4xl: 0;
 
+  /* Restrained neutral palette + one accent. Mirrored in lib/ui/theme.ts for the chart canvas. */
+  --color-ink: #111111;
+  --color-body: #404040;
+  --color-muted: #737373;
+  --color-faint: #a3a3a3;
+  --color-line: #e5e5e5;
+  --color-subtle: #fafafa;
+  --color-surface: #ffffff;
   --color-accent: #1f5eff;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 @utility rounded-full {
@@ -31,6 +40,6 @@
 }
 
 body {
-  background: #ffffff;
-  color: #111111;
+  background: var(--color-surface);
+  color: var(--color-body);
 }

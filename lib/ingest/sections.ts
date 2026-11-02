@@ -89,6 +89,28 @@ export function extractTenKSections(lines: string[]): ExtractedSection[] {
   return sections;
 }
 
+/** 10-Q Part I Item 2 (MD&A). Part II also has an Item 2, but it's short, so the longest span wins. */
+export function extractTenQMdna(lines: string[]): ExtractedSection | null {
+  const headings: Heading[] = [];
+  lines.forEach((line, i) => {
+    const m = line.length <= 160 ? TEN_K_ITEM.exec(line) : null;
+    if (m) headings.push({ id: m[1]!.toUpperCase(), line: i });
+  });
+  return longestSpans(lines, headings, { "2": "10Q_2_mdna" })[0] ?? overviewToForwardLooking(lines);
+}
+
+/** Some large filers (JPM) list Item 2 only in the table of contents; MD&A runs under its own headings. */
+function overviewToForwardLooking(lines: string[]): ExtractedSection | null {
+  let best = "";
+  lines.forEach((line, i) => {
+    if (!/^executive overview$/i.test(line)) return;
+    const end = lines.findIndex((l, j) => j > i && /^forward-looking statements$/i.test(l));
+    const text = lines.slice(i + 1, end > 0 ? end : lines.length).join("\n");
+    if (text.length > best.length) best = text;
+  });
+  return best.length >= MIN_SECTION_CHARS ? { section: "10Q_2_mdna", text: best, tokenCount: estimateTokens(best) } : null;
+}
+
 const AR_MDNA_START = /^management's discussion and analysis:?$/i;
 const AR_MDNA_FIRST_SUBHEAD = /^executive overview$/i;
 const AR_MDNA_END = /^(forward-looking statements|management's report on internal control over financial reporting)$/i;

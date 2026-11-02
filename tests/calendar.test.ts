@@ -35,6 +35,15 @@ describe("fiscal labels", () => {
     expect(fiscalYearFor("2021-01-02", DEC)).toBe(2020);
   });
 
+  it("an early-January nominal year end (EDGAR '0102', e.g. DAR) labels by the prior December", () => {
+    const DAR = parseFiscalYearEnd("0102");
+    expect(DAR).toEqual({ month: 12, day: 31 });
+    expect(fiscalLabel("2026-01-03", DAR)).toEqual({ fiscalYear: 2025, fiscalPeriod: "Q4" });
+    expect(fiscalLabel("2026-04-04", DAR)).toEqual({ fiscalYear: 2026, fiscalPeriod: "Q1" });
+    // Late-January year ends (NVDA, DELL, MRVL) are untouched.
+    expect(parseFiscalYearEnd("0129")).toEqual({ month: 1, day: 29 });
+  });
+
   it("classifies XBRL durations", () => {
     expect(classifyDuration("2025-06-29", "2025-09-27")).toBe("quarter");
     expect(classifyDuration("2025-09-28", "2026-03-28")).toBe("ytd_h1");

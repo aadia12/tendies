@@ -23,6 +23,10 @@ export async function lastBarDate(q: Queryable, ticker: string): Promise<string 
  * Later: only days after the last stored bar, and only once a newer session's bar is available.
  * A fetch that already ran after that availability time isn't repeated, even if it returned
  * nothing (holiday, vendor lag), so a quiet ticker can't burn the monthly budget.
+ *
+ * "Backfilled" means a full-history fetch (refresh_log marketstack/eod:<T>) has run and bars
+ * exist. A comps peer that only has its latest close (eod-latest:<T>) still gets the backfill
+ * the first time its own page is opened.
  */
 export async function planPriceFetch(
   q: Queryable,
@@ -32,16 +36,15 @@ export async function planPriceFetch(
   ipoDate: string | null,
 ): Promise<PricePlan> {
   const to = toYmd(now);
-  const last = await lastBarDate(q, ticker);
-  if (!last) {
+  const [last, prior] = await Promise.all([lastBarDate(q, ticker), getRefreshEntry(q, "marketstack", `eod:${ticker}`)]);
+  if (!last || !prior) {
     let from = addDays(to, -historyDays);
     if (ipoDate && ipoDate > from) from = ipoDate;
     return { fetch: true, from, to, reason: "backfill" };
   }
   const session = lastCompletedSession(now);
   if (last >= session) return { fetch: false, from: addDays(last, 1), to, reason: "current" };
-  const prior = await getRefreshEntry(q, "marketstack", `eod:${ticker}`);
-  if (prior?.status === "ok" && Date.parse(prior.last_fetched_at) >= eodAvailableAt(session).getTime()) {
+  if (prior.status === "ok" && Date.parse(prior.last_fetched_at) >= eodAvailableAt(session).getTime()) {
     return { fetch: false, from: addDays(last, 1), to, reason: "already-fetched-for-session" };
   }
   return { fetch: true, from: addDays(last, 1), to, reason: "new-session" };

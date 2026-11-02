@@ -4,9 +4,10 @@
  */
 
 const SECRET_PARAM = /([?&](?:access_key|api_key|apikey|key|token)=)[^&\s"']+/gi;
+const ANTHROPIC_KEY = /sk-ant-[\w-]+/g;
 
 export function redact(text: string): string {
-  return text.replace(SECRET_PARAM, "$1[redacted]");
+  return text.replace(SECRET_PARAM, "$1[redacted]").replace(ANTHROPIC_KEY, "[redacted]");
 }
 
 type Level = "debug" | "info" | "warn" | "error";
