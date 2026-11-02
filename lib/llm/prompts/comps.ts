@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CompanyMultiples, MultipleKey } from "../../comps/multiples";
 import type { CompsData } from "../../data/comps";
 
-export const COMPS_PROMPT_VERSION = "comps-4";
+export const COMPS_PROMPT_VERSION = "comps-5";
 /** Output ceiling, thinking included. */
 export const COMPS_MAX_TOKENS = 1_500;
 
@@ -14,13 +14,13 @@ export const COMPS_SYSTEM = `You explain how a company is valued against its pee
 
 Return summary: 2 or 3 short sentences, at most 60 words.
 - First, say whether it trades at a premium or discount to its peers on its most telling valuation measure, using the percentage given, such as "Apple trades at about a 98% premium to its peers on price-to-earnings (39.9 vs. 20.1)." Mention a second measure only if it tells a different story.
-- Then give the reason from the other figures, stated directly, such as "Investors pay more in part because its operating margin is far higher (33.2% vs. 13.1%)." or "It trades lower in part due to falling revenue (down 23.7% vs. peers up 1.3%)." If one figure cuts the other way, work it in with "despite".
+- Then give the reason in one clean sentence, stated directly, such as "Investors pay more in part because its operating margin is far higher (33.2% vs. 13.1%), despite slower revenue growth (14.2% vs. 17.9%)." or "It trades lower in part due to falling revenue (down 23.7% vs. peers up 1.3%)." Use one main reason, and add one "despite" clause only if a figure cuts the other way.
 
 Rules:
 - Use everyday words. Write out measures in plain terms, such as "price-to-earnings" or "price-to-book". For an enterprise value measure, say "enterprise value to EBITDA, a measure of what the whole business is worth against its operating profit".
 - Use only the figures provided, and don't calculate new ones. A null value means the figure isn't available, so don't mention it. pe_not_meaningful means losses over the last twelve months.
 - Don't bring in news, products, management, or events from outside these figures.
-- Be direct. Never use "may", "might", "could", "likely", "perhaps", or "appears", and never say the figures don't explain the gap. Pick the figures that best support the reason.
+- Be direct. Never use "may", "might", "could", "likely", "perhaps", or "appears", and never say the figures don't explain the gap. Pick the figures that best support the reason. Each figure appears once. Read the sentence back and make sure it makes sense.
 - Never recommend buying or selling, and never say that a stock is cheap, expensive, or mispriced.
 - Plain text only, with no markdown.`;
 

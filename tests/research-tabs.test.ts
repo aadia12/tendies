@@ -11,7 +11,7 @@ import { addPeer } from "@/lib/ingest/comps";
 import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type LlmRequest, type LlmTransport } from "@/lib/llm/client";
-import type { RevenuePeriod } from "@/lib/llm/prompts/about";
+import { mdnaExcerpt, type RevenuePeriod } from "@/lib/llm/prompts/about";
 import { MAX_BUSINESS_METRICS, verifiedMetrics, type BusinessMetric } from "@/lib/llm/prompts/business-metrics";
 import { nextSort, sortCompanies } from "@/lib/ui/comps-columns";
 import { companyName, formatMetric } from "@/lib/ui/format";
@@ -227,6 +227,27 @@ describe("custom comps", () => {
     expect(await addPeer("MSFT", again)).toMatchObject({ status: "ok" });
     expect(again.marketstackCalls).toEqual([]);
     expect(again.edgarRequests).toEqual([]);
+  });
+});
+
+describe("the MD&A excerpt behind a company description", () => {
+  const filler = (n: number) => "Discussion of results continues here.\n".repeat(Math.ceil(n / 38));
+
+  it("leaves a short section whole", () => {
+    expect(mdnaExcerpt("Short section.")).toBe("Short section.");
+  });
+
+  it("keeps the opening and finds a revenue breakdown deep in a long section", () => {
+    const text = `${filler(60_000)}Revenue by Reportable Segments\nData Center 193,000\n${filler(60_000)}`;
+    const excerpt = mdnaExcerpt(text);
+    expect(excerpt).toContain("Data Center 193,000");
+    expect(excerpt.startsWith("Discussion of results")).toBe(true);
+    expect(excerpt.length).toBeLessThan(16_000);
+  });
+
+  it("stays the same size however many headings there are", () => {
+    const text = Array.from({ length: 30 }, (_, i) => `${filler(5_000)}Net sales by category ${i}\n`).join("");
+    expect(mdnaExcerpt(text).length).toBeLessThan(16_000);
   });
 });
 

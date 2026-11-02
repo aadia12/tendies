@@ -1,7 +1,7 @@
 import "server-only";
 import type { Db, Queryable } from "../db/client";
 import { hashLlmInput, type LlmClient } from "../llm/client";
-import { ABOUT_BUSINESS_CHARS, ABOUT_MAX_TOKENS, ABOUT_MDNA_CHARS, ABOUT_PROMPT_VERSION, ABOUT_SYSTEM, aboutPrompt, AboutSchema, type RevenuePeriod } from "../llm/prompts/about";
+import { ABOUT_BUSINESS_CHARS, ABOUT_MAX_TOKENS, ABOUT_PROMPT_VERSION, ABOUT_SYSTEM, aboutPrompt, AboutSchema, mdnaExcerpt, type RevenuePeriod } from "../llm/prompts/about";
 import { periodLabel } from "../ui/format";
 import { claimIngest, releaseIngest } from "./lock";
 import { failedRecently, insertSummary } from "./summaries";
@@ -47,14 +47,14 @@ async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeri
 async function aboutSource(q: Queryable, ticker: string): Promise<AboutSource | null> {
   const [row] = await q.query<{ form: string; business: string; mdna: string | null }>(
     `select f.form, left(s.text, $2) as business,
-            (select left(m.text, $3) from filing_sections m
+            (select m.text from filing_sections m
              where m.accession_no = s.accession_no and m.section in ('10K_7_mdna', 'S1_mdna') limit 1) as mdna
      from filing_sections s join filings f using (accession_no)
      where f.ticker = $1 and s.section in ('10K_1_business', 'S1_business')
      order by f.filing_date desc limit 1`,
-    [ticker, ABOUT_BUSINESS_CHARS, ABOUT_MDNA_CHARS],
+    [ticker, ABOUT_BUSINESS_CHARS],
   );
-  return row ? { ...row, revenue: await revenueFigures(q, ticker) } : null;
+  return row ? { ...row, mdna: row.mdna ? mdnaExcerpt(row.mdna) : null, revenue: await revenueFigures(q, ticker) } : null;
 }
 
 export async function readAboutSummary(q: Queryable, ticker: string): Promise<{ description: string; generatedAt: string } | null> {
