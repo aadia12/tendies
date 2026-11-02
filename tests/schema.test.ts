@@ -13,6 +13,8 @@ const SPEC_TABLES = [
   "provider_calls",
   // added: Claude API spend ledger
   "llm_calls",
+  // added: company name search
+  "ticker_directory",
 ];
 
 let db: Db;

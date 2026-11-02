@@ -43,7 +43,7 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | --- | --- | --- | --- |
 | Financial statements | EDGAR XBRL companyfacts | $0 | Intrinio normalized fundamentals, if tag mapping becomes a time sink |
 | Comps peer set | EDGAR SIC code + LLM-suggested peers, cached. Until the Claude API is connected, hand-picked sets (`method = 'manual'`, `lib/comps/manual-peers.ts`) for the test tickers. Peers must be U.S.-listed 10-K filers | $0 | Vendor peer lists |
-| Comps multiples (P/E, EV/Sales) | Computed on read: your price feed × EDGAR shares and financials. Peers' latest closes come from one batched `/eod/latest` call per comp set | $0 extra | — |
+| Comps multiples (P/E, EV/Sales) | Computed on read: your price feed × EDGAR shares and financials. Peers' latest closes come from one `/eod/latest` call (one metered request per peer) per comp set | $0 extra | — |
 | Earnings dates (past) | EDGAR 8-K Item 2.02 filing date | $0 | — |
 | Earnings dates (next) | Estimated from past cadence, labeled "est." | $0 | Vendor earnings calendar |
 | Earnings content | 8-K Exhibit 99.1 press release, AI-summarized | $0 | Licensed transcripts |
@@ -96,7 +96,7 @@ EDGAR can supply roughly 60% of the product's data for $0: all fundamentals, ear
 
 ## Data schema
 
-Sixteen tables in two groups: shared market data, cached once per ticker for all users, and per-user records. Every feature reads from the shared tables. No feature calls a provider directly.
+The tables fall into two groups: shared market data, cached once per ticker for all users, and per-user records. Every feature reads from the shared tables. No feature calls a provider directly.
 
 ### Shared market data (one copy per ticker)
 
@@ -113,6 +113,7 @@ Sixteen tables in two groups: shared market data, cached once per ticker for all
 | `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name + rationale per peer), `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
 | `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`, `key_metrics`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
 | `refresh_log` | `source`, `key` | `last_fetched_at`, `status`, `etag`, `error` | Cache scheduler |
+| `ticker_directory` | `ticker` | `cik`, `name`, `search_name`, `position` (place in the SEC's list, roughly largest first) | Search by company name or ticker |
 | `llm_calls` | `id` | `month_key`, `purpose`, `ticker`, `model`, `prompt_version`, `input_hash`, `status`, `input_tokens`, `output_tokens`, `cost_micros` | Claude API spend ledger, monthly budget cap |
 
 ### Per-user records
@@ -139,14 +140,14 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 
 | Data | Scheduled refresh (active tickers) | Event trigger | Lazy refresh on open if older than |
 | --- | --- | --- | --- |
-| Ticker list (`company_tickers.json`) | Daily, 6:00 a.m. ET | — | — |
+| Ticker list (`company_tickers.json`), stored in `ticker_directory` for company name search | Daily, 6:00 a.m. ET | — | 24 hours |
 | Daily price bars | Daily, about 6:30 p.m. ET after close | — | 1 trading day |
 | Filings and events | Every 30 min, 6 a.m.–10 p.m. ET, followed tickers only | — | 24 hours |
 | Financial facts | Never on a timer | New 10-K, 10-Q, or amendment | — |
 | Earnings record | Never on a timer | New 8-K with Item 2.02 | — |
 | Next earnings date (est.) | Never on a timer | Recomputed after each earnings record | — |
 | Comp set (peers) | Quarterly | New 10-K | 90 days |
-| Comps multiples | Recomputed on every read from stored prices and facts (no LLM); peers' closes refreshed by one batched `/eod/latest` call | New financial facts | 1 trading day |
+| Comps multiples | Recomputed on every read from stored prices and facts (no LLM); peers' closes refreshed by one `/eod/latest` call (one metered request per peer) | New financial facts | 1 trading day |
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
 | AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
