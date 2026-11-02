@@ -152,6 +152,7 @@ describe("summarizeEvent", () => {
     const e = await latestEvent("AAPL", "earnings");
     await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
     await db.query("update ai_summaries set prompt_version = 'event-1' where kind = 'earnings'");
+    await db.query("update llm_calls set prompt_version = 'event-1'");
     await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
     await summarizeEvent(e.id, { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW });
     expect(requests).toHaveLength(2);

@@ -182,6 +182,7 @@ describe("plain-English company description", () => {
     expect(requests).toHaveLength(1);
 
     await db.query("update ai_summaries set input_hash = 'older-filing' where ticker = 'AAPL' and kind = 'business_model'");
+    await db.query("update llm_calls set input_hash = 'older-filing' where ticker = 'AAPL' and purpose = 'business_model'");
     expect(await aboutSummaryDue(db, "AAPL", FIXED_NOW)).toBe(true);
   });
 
