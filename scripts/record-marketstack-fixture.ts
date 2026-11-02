@@ -29,7 +29,7 @@ try {
 const TRADING_DAYS_PER_YEAR = 252;
 
 async function main() {
-  const [{ getDb }, { getEnv }, client, { marketstackCallsThisMonth }, { EodResponseSchema }] = await Promise.all([
+  const [{ getDb }, { getEnv }, client, { marketstackRequestsThisMonth }, { EodResponseSchema }] = await Promise.all([
     import("../lib/db"),
     import("../lib/env"),
     import("../lib/providers/marketstack/client"),
@@ -67,7 +67,7 @@ async function main() {
       console.log(`missing: ${missing.length ? missing.join(", ") : "none"}`);
     } finally {
       console.log(`raw response backup: ${raw === undefined ? "(none)" : backup}`);
-      console.log(`Marketstack live calls this month (local ledger): ${await marketstackCallsThisMonth(db, new Date())}`);
+      console.log(`Marketstack requests this month (local ledger): ${await marketstackRequestsThisMonth(db, new Date())}`);
       await db.close();
     }
     return;
@@ -126,7 +126,7 @@ async function main() {
     });
   } finally {
     console.log(`raw response backup: ${raw === undefined ? "(none)" : backup}`);
-    console.log(`Marketstack live calls this month (local ledger): ${await marketstackCallsThisMonth(db, now)}`);
+    console.log(`Marketstack requests this month (local ledger): ${await marketstackRequestsThisMonth(db, now)}`);
     await db.close();
   }
 }

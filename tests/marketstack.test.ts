@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/lib/db/client";
-import { MarketstackBudgetError, marketstackCallsThisMonth } from "@/lib/providers/marketstack/budget";
+import { MarketstackBudgetError, marketstackRequestsThisMonth } from "@/lib/providers/marketstack/budget";
 import {
   LATEST_FIXTURE,
   MarketstackError,
@@ -86,9 +86,9 @@ describe("Marketstack live mode", () => {
     spy.mockRestore();
 
     expect(fetchFn).toHaveBeenCalledTimes(2);
-    expect(await marketstackCallsThisMonth(db, NOW)).toBe(2);
-    expect(lines.some((l) => l.includes("live call 1/90 (2026-10) TEST"))).toBe(true);
-    expect(lines.some((l) => l.includes("live call 2/90 (2026-10) TEST"))).toBe(true);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(2);
+    expect(lines.some((l) => l.includes("1/90 requests used (2026-10) TEST"))).toBe(true);
+    expect(lines.some((l) => l.includes("2/90 requests used (2026-10) TEST"))).toBe(true);
     expect(lines.join("\n")).not.toContain(KEY);
     const stored = await db.query<{ endpoint: string; status: string }>("select endpoint, status from provider_calls");
     expect(stored.every((r) => !r.endpoint.includes(KEY) && r.status === "ok")).toBe(true);
@@ -105,7 +105,41 @@ describe("Marketstack live mode", () => {
     await client.getEod("TEST", "2026-10-23", "2026-10-23"); // call #90 is allowed
     await expect(client.getEod("TEST", "2026-10-23", "2026-10-23")).rejects.toBeInstanceOf(MarketstackBudgetError);
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(await marketstackCallsThisMonth(db, NOW)).toBe(90);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(90);
+  });
+
+  it("counts one request per ticker, because that's how Marketstack bills", async () => {
+    const fetchFn = vi.fn(async () => Response.json(eodBody(["2026-10-23"])));
+    const client = createLiveMarketstackClient({ apiKey: KEY, db, fetch: fetchFn, now: () => NOW });
+    await client.getLatestBatch(["AAA", "BBB", "CCC", "DDD", "EEE"]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(5);
+    await client.getEodBatch(["AAA", "BBB"], "2026-10-01", "2026-10-23");
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(7);
+  });
+
+  it("refuses a whole batch that won't fit in what's left, without hitting the network", async () => {
+    const fetchFn = vi.fn(async () => Response.json(eodBody(["2026-10-23"])));
+    const client = createLiveMarketstackClient({ apiKey: KEY, db, fetch: fetchFn, now: () => NOW, monthlyLimit: 3 });
+    await client.getLatestBatch(["AAA", "BBB"]);
+    await expect(client.getLatestBatch(["CCC", "DDD"])).rejects.toBeInstanceOf(MarketstackBudgetError);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(2);
+    await client.getLatestBatch(["CCC"]); // one request still fits
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(3);
+  });
+
+  it("the migration corrects past batched calls from their stored endpoint", async () => {
+    const sql = readFileSync(path.join("supabase", "migrations", "20261103000100_provider_calls_requests.sql"), "utf8");
+    await db.query(
+      `insert into provider_calls (provider, month_key, endpoint, status) values
+         ('marketstack', '2026-10', '/eod/latest?symbols=AAA%2CBBB%2CCCC&limit=1000', 'ok'),
+         ('marketstack', '2026-10', '/eod?symbols=AAPL&date_from=x', 'ok'),
+         ('marketstack', '2026-10', '/eod?seed', 'ok')`,
+    );
+    await db.exec(sql.slice(sql.indexOf("update public.provider_calls")));
+    const rows = await db.query<{ requests: number }>("select requests from provider_calls order by id");
+    expect(rows.map((r) => r.requests)).toEqual([3, 1, 1]);
   });
 
   it("budgets concurrent callers so they can't overshoot the limit", async () => {
@@ -131,7 +165,7 @@ describe("Marketstack live mode", () => {
     expect(row?.status).toBe("error");
   });
 
-  it("batches several tickers into one call, drops null-close rows, and hands over the raw body first", async () => {
+  it("sends several tickers in one call, drops null-close rows, and hands over the raw body first", async () => {
     const body = {
       pagination: { limit: 1000, offset: 0, count: 3, total: 3 },
       data: [
@@ -152,7 +186,7 @@ describe("Marketstack live mode", () => {
 
     const res = await client.getEodBatch(["AAA", "BBB", "CCC"], "2026-10-01", "2026-10-24");
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(await marketstackCallsThisMonth(db, NOW)).toBe(1);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(3);
     expect(raws).toEqual([body]);
     expect(res.barsByTicker.get("AAA")!.map((b) => b.date)).toEqual(["2026-10-23"]);
     expect(res.barsByTicker.get("BBB")!.map((b) => b.close)).toEqual([2]);
@@ -173,7 +207,7 @@ describe("Marketstack live mode", () => {
     expect(raws).toEqual([bad]);
   });
 
-  it("latest prices for many tickers cost ONE budgeted call, one bar per ticker", async () => {
+  it("latest prices for many tickers take one HTTP call, one request and one bar per ticker", async () => {
     const body = {
       pagination: { limit: 1000, offset: 0, count: 3, total: 3 },
       data: [
@@ -192,7 +226,7 @@ describe("Marketstack live mode", () => {
     const res = await client.getLatestBatch(["MSFT", "DELL", "HPQ"]);
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("/v2/eod/latest?symbols=MSFT%2CDELL%2CHPQ");
-    expect(await marketstackCallsThisMonth(db, NOW)).toBe(1);
+    expect(await marketstackRequestsThisMonth(db, NOW)).toBe(3);
     expect(res.barsByTicker.get("MSFT")!.map((b) => [b.date, b.close])).toEqual([["2026-10-23", 500]]);
     expect(res.barsByTicker.get("DELL")).toHaveLength(1);
     expect(res.barsByTicker.get("HPQ")).toEqual([]);

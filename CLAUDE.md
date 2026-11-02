@@ -46,10 +46,11 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
   - Every request must send `User-Agent: ${SEC_USER_AGENT}`.
   - Route all EDGAR calls through a single throttled queue, capped at 8 requests/second. The SEC limit is 10.
 - **Marketstack** handles end-of-day prices.
-  - The current key is on the free tier: **100 requests per month total**. Treat every call as precious.
+  - The current key is on the free tier: **100 requests per month total**, non-commercial use only. Treat every request as precious.
+  - **Marketstack bills one request per ticker in a call, not one per call.** A call for 5 tickers uses 5 requests, so batching saves no quota.
   - Fetch the full date range for a ticker in one call, store it, and afterwards only fetch new days.
   - In dev and tests, read from fixtures in `fixtures/marketstack/`. Only call the live API when `MARKETSTACK_LIVE=true`.
-  - Log every live call with a running monthly count, and refuse to call once it reaches 90.
+  - Log every live call with a running monthly request count, and refuse any call that would take it past 90.
 - **v1 has no paid news feed.** Chart markers come from EDGAR events: 8-K items, earnings releases (8-K Item 2.02 / Exhibit 99.1), 10-K/10-Q filings, and Form 4.
 
 ## Secrets

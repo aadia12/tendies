@@ -25,9 +25,9 @@ export interface MarketstackClient {
   readonly mode: "fixture" | "live";
   /** End-of-day bars for [from, to] inclusive (YYYY-MM-DD), ascending. One live call. */
   getEod(ticker: string, from: string, to: string): Promise<EodResult>;
-  /** Several tickers in ONE live call (rows across all symbols must fit in 1000). */
+  /** Several tickers in one HTTP call (rows across all symbols must fit in 1000). Each ticker uses one monthly request. */
   getEodBatch(tickers: string[], from: string, to: string): Promise<EodBatchResult>;
-  /** The latest end-of-day bar for each ticker, all in ONE live call (/eod/latest). Used for comps peers. */
+  /** The latest end-of-day bar for each ticker, in one HTTP call (/eod/latest). Each ticker uses one monthly request. Used for comps peers. */
   getLatestBatch(tickers: string[]): Promise<EodBatchResult>;
 }
 
@@ -160,8 +160,8 @@ export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClien
   /** One metered call: reserve in the budget ledger, fetch, hand over the raw body, validate. */
   async function call(endpoint: string, tickers: string[]): Promise<EodResponse> {
     const label = tickers.join(",");
-    const reservation = await reserveMarketstackCall(opts.db, { endpoint, ticker: label, now: now(), limit });
-    log.info(`live call ${reservation.callNumber}/${limit} (${reservation.monthKey}) ${label}`, { endpoint });
+    const reservation = await reserveMarketstackCall(opts.db, { endpoint, tickers, now: now(), limit });
+    log.info(`live call: ${reservation.usedAfter}/${limit} requests used (${reservation.monthKey}) ${label}`, { endpoint });
 
     try {
       const url = `${MARKETSTACK_BASE_URL}${endpoint}&access_key=${encodeURIComponent(opts.apiKey)}`;

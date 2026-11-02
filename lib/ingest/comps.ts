@@ -31,7 +31,7 @@ export const compsLockKey = (ticker: string) => `comps:${ticker}`;
 /**
  * Builds (or refreshes) a ticker's comp set: peer source -> light-ingest each peer (which also
  * validates it: unknown, foreign, or fund tickers come back unsupported and are dropped) -> one
- * batched latest-price call for peers that need it -> comp_sets row. Idempotent.
+ * latest-price call for peers that need it, using one metered request per peer -> comp_sets row. Idempotent.
  */
 export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<BuildCompsResult> {
   const ticker = rawTicker.trim().toUpperCase();
@@ -77,7 +77,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
     const retryable = new Set(dropped.filter((d) => d.reason.includes("will retry")).map((d) => d.ticker));
     if (kept.length < MIN_PEERS) warnings.push(`Only ${kept.length} usable peers.`);
 
-    // 2. Latest close for every peer that needs one, in ONE metered call.
+    // 2. Latest close for every peer that needs one: one HTTP call, one metered request per peer.
     const { priced, needPrice } = await pricePeers(kept.map((p) => p.ticker), deps, tracker, warnings, now());
 
     // 3. The comp set itself.
@@ -109,7 +109,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
   }
 }
 
-/** One batched latest-price call for whichever of these tickers are due. No call if none are. */
+/** One latest-price call for whichever of these tickers are due (one metered request each). No call if none are. */
 async function pricePeers(tickers: string[], deps: CompsDeps, tracker: FetchTracker, warnings: string[], now: Date): Promise<{ priced: number; needPrice: string[] }> {
   const { db } = deps;
   const needPrice: string[] = [];
