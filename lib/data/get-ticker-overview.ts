@@ -4,12 +4,15 @@ import { manualPeerSource, type PeerSource } from "../comps/peer-sources";
 import { getDb } from "../db";
 import { getEnv } from "../env";
 import { buildComps } from "../ingest/comps";
+import { compsAnalysisDue, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
 import { waitForIngest } from "../ingest/lock";
+import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
+import { compsAnalyzable } from "../llm/prompts/comps";
 import { logger } from "../log";
 import { getEdgarClient } from "../providers/edgar/client";
 import { getMarketstackClient } from "../providers/marketstack/client";
-import { compsBuildError, compsNeedsBuild, readComps, type CompsView } from "./comps";
+import { compsBuildError, compsNeedsBuild, readComps, type CompsAnalysisView, type CompsData, type CompsView } from "./comps";
 import { checkFreshness } from "./freshness";
 import { readOverview, type OverviewData } from "./read-overview";
 
@@ -25,6 +28,8 @@ export interface OverviewDeps extends IngestDeps {
   schedule?: (task: () => Promise<unknown>) => void;
   /** Where comp sets come from. Defaults to the hand-picked table. */
   peerSource?: PeerSource;
+  /** Absent when live AI calls are off: pages still work, without AI text. */
+  llm?: LlmClient;
 }
 
 /**
@@ -87,21 +92,39 @@ async function compsFor(
   );
   if (!hasPeerSet) return { status: "no_peer_set" };
 
-  if (needed) {
+  const comps = await readComps(d.db, ticker, company.name, company.isBank);
+  const analysisDue = !!d.llm && !!comps && (await compsAnalysisDue(d.db, ticker, comps, now));
+
+  if (needed || analysisDue) {
     schedule(async () => {
-      try {
-        const result = await buildComps(ticker, { ...d, peerSource: source });
-        log.info("comps build", { ticker, status: result.status });
-      } catch (e) {
-        log.error("comps build failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+      if (needed) {
+        try {
+          const result = await buildComps(ticker, { ...d, peerSource: source });
+          log.info("comps build", { ticker, status: result.status });
+        } catch (e) {
+          log.error("comps build failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (d.llm) {
+        try {
+          await generateCompsAnalysis(ticker, company, { db: d.db, llm: d.llm, now: d.now });
+        } catch (e) {
+          log.warn("comps analysis failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+        }
       }
     });
   }
 
-  const comps = await readComps(d.db, ticker, company.name, company.isBank);
-  if (comps) return { status: "ready", refreshing: needed, data: comps };
+  if (comps) return { status: "ready", refreshing: needed, data: comps, analysis: await analysisView(d, ticker, comps, analysisDue) };
   const error = await compsBuildError(d.db, ticker);
   return error ? { status: "error", detail: error } : { status: "building" };
+}
+
+async function analysisView(d: OverviewDeps, ticker: string, comps: CompsData, due: boolean): Promise<CompsAnalysisView> {
+  const analysis = await readCompsAnalysis(d.db, ticker);
+  if (analysis) return { status: "ready", analysis };
+  if (!compsAnalyzable(comps)) return { status: "insufficient_data" };
+  return due ? { status: "pending" } : { status: "unavailable" };
 }
 
 async function defaultDeps(): Promise<OverviewDeps> {
@@ -111,5 +134,6 @@ async function defaultDeps(): Promise<OverviewDeps> {
     edgar: getEdgarClient(),
     marketstack: getMarketstackClient(db),
     historyDays: getEnv().MARKETSTACK_HISTORY_DAYS,
+    llm: isLlmLive() ? getLlmClient(db) : undefined,
   };
 }

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { RefreshUntilReady } from "@/components/research/refresh-until-ready";
 import { Card } from "@/components/ui/card";
 import type { CompanyMultiples, MultipleKey } from "@/lib/comps/multiples";
-import type { CompsData, CompsView } from "@/lib/data/comps";
+import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
+import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { formatDate, formatMoney, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const LABELS: Record<MultipleKey, { label: string; title: string }> = {
@@ -123,8 +124,33 @@ function CompsTable({ data }: { data: CompsData }) {
           {anyApprox && " * Market cap uses diluted weighted-average shares."}
           {anyAnnual && " Some TTM figures use the latest fiscal year."}
         </p>
-        <p>AI analysis of these comps arrives when the Claude API is connected.</p>
       </div>
+    </div>
+  );
+}
+
+function CompsAnalysisBlock({ view }: { view: CompsAnalysisView }) {
+  if (view.status === "unavailable") return null;
+  if (view.status === "insufficient_data") {
+    return <p className="mb-4 text-xs text-muted">Not enough comparable figures yet for an AI analysis.</p>;
+  }
+  if (view.status === "pending") {
+    return (
+      <div className="mb-4 border border-line p-3">
+        <p className="text-xs text-muted">Writing the AI analysis…</p>
+        <RefreshUntilReady />
+      </div>
+    );
+  }
+  const { summary, bulls, bears, generatedAt } = view.analysis;
+  return (
+    <div className="mb-4 border border-line p-3">
+      <p className="text-sm text-ink">{summary}</p>
+      <p className="mt-2 text-sm text-body">{bulls}</p>
+      <p className="mt-2 text-sm text-body">{bears}</p>
+      <p className="mt-2 text-xs text-muted">
+        AI analysis of the table below, as of {formatDate(generatedAt)}. {AI_DISCLAIMER}
+      </p>
     </div>
   );
 }
@@ -136,7 +162,12 @@ export function CompsCard({ comps }: { comps: CompsView }) {
       : null;
   return (
     <Card title="Comps" asOf={asOf}>
-      {comps.status === "ready" && <CompsTable data={comps.data} />}
+      {comps.status === "ready" && (
+        <>
+          <CompsAnalysisBlock view={comps.analysis} />
+          <CompsTable data={comps.data} />
+        </>
+      )}
       {comps.status === "building" && (
         <div className="py-8 text-center">
           <p className="text-sm text-ink">Gathering peer data…</p>

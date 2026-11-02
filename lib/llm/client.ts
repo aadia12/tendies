@@ -167,13 +167,17 @@ export function createLlmClient(deps: LlmClientDeps): LlmClient {
   };
 }
 
+export function isLlmLive(): boolean {
+  const env = getEnv();
+  return env.LLM_LIVE && !!env.ANTHROPIC_API_KEY;
+}
+
 /** The app's client: live only when LLM_LIVE=true and a key is set. */
 export function getLlmClient(db: Db): LlmClient {
   const env = getEnv();
-  const live = env.LLM_LIVE && env.ANTHROPIC_API_KEY;
   return createLlmClient({
     db,
-    transport: live ? anthropicTransport(env.ANTHROPIC_API_KEY!) : null,
+    transport: isLlmLive() ? anthropicTransport(env.ANTHROPIC_API_KEY!) : null,
     budgetMicros: usdToMicros(env.LLM_MONTHLY_BUDGET_USD),
   });
 }

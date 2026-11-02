@@ -60,7 +60,7 @@ describe("format", () => {
 });
 
 const ev = (id: string, date: string, type: string): EventItem => ({
-  id, date, type, title: id, sourceUrl: null, accessionNo: null,
+  id, date, type, title: id, sourceUrl: null, accessionNo: null, summary: null,
 });
 
 describe("chart data", () => {

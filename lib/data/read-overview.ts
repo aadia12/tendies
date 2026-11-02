@@ -1,5 +1,6 @@
 import "server-only";
 import type { Queryable } from "../db/client";
+import { toEventSummary, type EventSummary } from "../ingest/event-summary";
 import { getRefreshEntry } from "../ingest/refresh-log";
 
 /** Metrics shown on the research page. Banks get P/B and ROE inputs instead of EV-style lines. */
@@ -51,6 +52,8 @@ export interface EventItem {
   title: string;
   sourceUrl: string | null;
   accessionNo: string | null;
+  /** Null until someone first opens this event. */
+  summary: EventSummary | null;
 }
 
 export interface OverviewData {
@@ -144,7 +147,14 @@ function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "annual"):
   });
 }
 
-type EventRow = { id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null };
+type EventRow = {
+  id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null;
+  summary_content: { headline: string; summary: string; key_points: string[]; partial?: boolean } | null;
+  summary_generated_at: string | null;
+};
+
+const EVENT_COLUMNS = `e.id, e.date, e.type, e.title, e.source_url, e.accession_no,
+  s.content_json as summary_content, s.generated_at as summary_generated_at`;
 
 const toEventItem = (e: EventRow): EventItem => ({
   id: e.id,
@@ -153,6 +163,7 @@ const toEventItem = (e: EventRow): EventItem => ({
   title: e.title,
   sourceUrl: e.source_url,
   accessionNo: e.accession_no,
+  summary: e.summary_content ? toEventSummary(e.summary_content, e.summary_generated_at!) : null,
 });
 
 /**
@@ -197,7 +208,8 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
       [ticker, metrics],
     ),
     q.query<EventRow>(
-      "select id, date, type, title, source_url, accession_no from events where ticker = $1 order by date desc, accession_no desc limit $2",
+      `select ${EVENT_COLUMNS} from events e left join ai_summaries s on s.id = e.summary_id
+       where e.ticker = $1 order by e.date desc, e.accession_no desc limit $2`,
       [ticker, EVENTS_SHOWN],
     ),
     q.query<{ fiscal_year: number; fiscal_period: string; period_end: string | null; report_date: string; is_estimated_date: boolean; revenue: number | null; eps_diluted: number | null }>(
@@ -222,7 +234,8 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
   const firstBar = bars[0]?.date;
   const chartEvents = firstBar
     ? await q.query<EventRow>(
-        "select id, date, type, title, source_url, accession_no from events where ticker = $1 and date >= $2 order by date, accession_no",
+        `select ${EVENT_COLUMNS} from events e left join ai_summaries s on s.id = e.summary_id
+         where e.ticker = $1 and e.date >= $2 order by e.date, e.accession_no`,
         [ticker, firstBar],
       )
     : [];

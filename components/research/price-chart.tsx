@@ -22,6 +22,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EventSummary } from "@/components/research/event-summary";
 import { ToggleGroup } from "@/components/ui/controls";
 import type { EventItem } from "@/lib/data/read-overview";
 import {
@@ -164,25 +165,27 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
             </div>
             <ul className="divide-y divide-line">
               {selectedEvents.map((e) => (
-                <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
-                  <span className="text-sm text-ink">
-                    <span className="mr-2 text-xs text-muted">{EVENT_TYPE_LABELS[e.type] ?? e.type}</span>
-                    {e.title}
-                    {e.date !== selected && <span className="ml-2 text-xs text-muted">filed {formatDate(e.date)}</span>}
-                  </span>
-                  {e.sourceUrl && (
-                    <a href={e.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">
-                      View on SEC.gov ↗
-                    </a>
-                  )}
+                <li key={e.id} className="py-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <span className="text-sm text-ink">
+                      <span className="mr-2 text-xs text-muted">{EVENT_TYPE_LABELS[e.type] ?? e.type}</span>
+                      {e.title}
+                      {e.date !== selected && <span className="ml-2 text-xs text-muted">filed {formatDate(e.date)}</span>}
+                    </span>
+                    {e.sourceUrl && (
+                      <a href={e.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">
+                        View on SEC.gov ↗
+                      </a>
+                    )}
+                  </div>
+                  <EventSummary eventId={e.id} initial={e.summary} />
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-xs text-muted">AI summaries of each filing arrive in a later version.</p>
           </div>
         ) : (
           <p className="text-xs text-muted">
-            Click a marker to see the filings behind it. <span className="text-accent">E</span> earnings · ■ 8-K · ▲ 10-K / 10-Q · ● insider.
+            Click a marker for an AI summary of the filings behind it. <span className="text-accent">E</span> earnings · ■ 8-K · ▲ 10-K / 10-Q · ● insider.
           </p>
         )}
       </div>

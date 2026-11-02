@@ -10,7 +10,7 @@
  * latter trimmed further to comps metrics from 2022 on. Both are gzipped (.json.gz). Peer mode
  * leaves the test tickers' fixtures untouched, so their tests don't shift under new filings.
  *
- * Usage: pnpm record:edgar [--only=AAPL,NVDA] | --peers
+ * Usage: pnpm record:edgar [--only=AAPL,NVDA] | --peers | --event-docs
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +20,8 @@ import { EDGAR_URLS, padCik, recentFilings } from "../lib/providers/edgar/client
 import { edgarFixturePath } from "../lib/providers/edgar/fixtures";
 import { EdgarQueue } from "../lib/providers/edgar/queue";
 import { CompanyTickersSchema, SubmissionsSchema, type Submissions } from "../lib/providers/edgar/types";
-import { FOREIGN_FORMS, STORED_FORMS, selectSectionSource } from "../lib/ingest/forms";
+import { parseExhibitNames } from "../lib/ingest/event-text";
+import { EARNINGS_ITEM, FOREIGN_FORMS, STORED_FORMS, selectSectionSource } from "../lib/ingest/forms";
 
 const ALL_TICKERS = ["AAPL", "NVDA", "GPRE", "SPCX", "JPM", "CDLR"];
 /** Scope-guard ticker: ingestion stops after submissions, so nothing else is recorded. */
@@ -128,7 +129,40 @@ async function recordPeers(directory: ReturnType<typeof CompanyTickersSchema.par
   }
 }
 
+/**
+ * Filings behind AI event summaries, chosen from the submissions fixtures already on disk so they
+ * stay in step: the latest earnings 8-K (index page, body, EX-99 exhibits), 10-Q, and Form 4.
+ */
+async function recordEventDocs() {
+  const directory = JSON.parse(readFileSync(edgarFixturePath(EDGAR_URLS.companyTickers), "utf8")) as ReturnType<typeof CompanyTickersSchema.parse>;
+  const getDoc = async (url: string) => {
+    const res = await queue.request(url);
+    if (!res.ok) throw new Error(`${res.status} for ${url}`);
+    const body = await res.text();
+    write(url, body);
+    return body;
+  };
+  for (const ticker of ALL_TICKERS.filter((t) => !SUBMISSIONS_ONLY.has(t))) {
+    const entry = Object.values(directory).find((v) => v.ticker === ticker)!;
+    const cik = padCik(entry.cik_str);
+    console.log(`${ticker} (CIK ${cik})`);
+    const sub = SubmissionsSchema.parse(JSON.parse(readFileSync(edgarFixturePath(EDGAR_URLS.submissions(cik)), "utf8")));
+    const filings = recentFilings(sub);
+    const earnings = filings.find((f) => f.form === "8-K" && f.items.includes(EARNINGS_ITEM));
+    if (earnings) {
+      const index = await getDoc(EDGAR_URLS.document(cik, earnings.accessionNo, `${earnings.accessionNo}-index.htm`));
+      await getDoc(EDGAR_URLS.document(cik, earnings.accessionNo, earnings.primaryDocument));
+      for (const name of parseExhibitNames(index)) await getDoc(EDGAR_URLS.document(cik, earnings.accessionNo, name));
+    }
+    for (const form of ["10-Q", "4"]) {
+      const f = filings.find((x) => x.form === form);
+      if (f) await getDoc(EDGAR_URLS.document(cik, f.accessionNo, f.primaryDocument));
+    }
+  }
+}
+
 async function main() {
+  if (process.argv.includes("--event-docs")) return recordEventDocs();
   const directory = CompanyTickersSchema.parse(await getJson(EDGAR_URLS.companyTickers));
   const wanted = Object.fromEntries(
     Object.entries(directory).filter(([, v]) => ALL_TICKERS.includes(v.ticker) || PEERS.includes(v.ticker)),

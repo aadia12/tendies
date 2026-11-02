@@ -11,6 +11,7 @@ import {
 import type { PeerPick, PeerSource } from "../comps/peer-sources";
 import type { Queryable } from "../db/client";
 import { COMP_SET_MAX_AGE_MS, compsLockKey, peerNeedsPrice } from "../ingest/comps";
+import type { CompsAnalysis } from "../ingest/comps-analysis";
 import { getRefreshEntry } from "../ingest/refresh-log";
 
 const FLOW_METRICS = [
@@ -32,8 +33,14 @@ export interface CompsData {
   asOf: string | null;
 }
 
+export type CompsAnalysisView =
+  | { status: "ready"; analysis: CompsAnalysis }
+  | { status: "pending" }
+  | { status: "insufficient_data" }
+  | { status: "unavailable" };
+
 export type CompsView =
-  | { status: "ready"; refreshing: boolean; data: CompsData }
+  | { status: "ready"; refreshing: boolean; data: CompsData; analysis: CompsAnalysisView }
   | { status: "building" }
   | { status: "error"; detail: string }
   | { status: "no_peer_set" };

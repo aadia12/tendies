@@ -138,8 +138,8 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | AI: comps narrative | Weekly, only if `input_hash` changed | New 10-K or 10-Q in peer set | 7 days |
 | AI: business model | Weekly, only if `input_hash` changed | New 10-K | 7 days |
 | AI: long/short arguments | Weekly, only if `input_hash` changed | New 10-K, 10-Q, or earnings | 7 days |
-| AI: earnings summary | Generated once, never refreshed | New earnings record | — |
-| AI: event summary | Generated once, never refreshed | New event | — |
+| AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
+| AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |
 
 **Serving rules:**
 
