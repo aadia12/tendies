@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { computeMultiples, type CompanyInputs } from "@/lib/comps/multiples";
+import { computeMultiples, type CompanyInputs, type CompanyMultiples } from "@/lib/comps/multiples";
 import { parsePeerParam, readComps, readCustomComps, type CompsView } from "@/lib/data/comps";
 import { readFullFinancials } from "@/lib/data/financials";
 import { readOverview, type PeriodValues } from "@/lib/data/read-overview";
@@ -11,7 +11,9 @@ import { addPeer } from "@/lib/ingest/comps";
 import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type LlmRequest, type LlmTransport } from "@/lib/llm/client";
+import type { RevenuePeriod } from "@/lib/llm/prompts/about";
 import { MAX_BUSINESS_METRICS, verifiedMetrics, type BusinessMetric } from "@/lib/llm/prompts/business-metrics";
+import { nextSort, sortCompanies } from "@/lib/ui/comps-columns";
 import { companyName, formatMetric } from "@/lib/ui/format";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
@@ -163,6 +165,32 @@ describe("a change to the metric map", () => {
   });
 });
 
+describe("sorting the comps table", () => {
+  const row = (ticker: string, pe: number | null) => ({ ticker, pe }) as CompanyMultiples;
+  const tickers = (rows: CompanyMultiples[]) => rows.map((r) => r.ticker);
+  const rows = [row("A", 20), row("B", null), row("C", 40), row("D", 10)];
+
+  it("orders by a column either way, with missing figures always last", () => {
+    expect(tickers(sortCompanies(rows, { key: "pe", direction: "desc" }))).toEqual(["C", "A", "D", "B"]);
+    expect(tickers(sortCompanies(rows, { key: "pe", direction: "asc" }))).toEqual(["D", "A", "C", "B"]);
+  });
+
+  it("keeps the original order with no sort, and doesn't change the list it's given", () => {
+    expect(tickers(sortCompanies(rows, null))).toEqual(["A", "B", "C", "D"]);
+    sortCompanies(rows, { key: "pe", direction: "desc" });
+    expect(tickers(rows)).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("clicks cycle highest first, lowest first, then original; another column starts over", () => {
+    const first = nextSort(null, "pe");
+    expect(first).toEqual({ key: "pe", direction: "desc" });
+    const second = nextSort(first, "pe");
+    expect(second).toEqual({ key: "pe", direction: "asc" });
+    expect(nextSort(second, "pe")).toBeNull();
+    expect(nextSort(second, "evSales")).toEqual({ key: "evSales", direction: "desc" });
+  });
+});
+
 describe("custom comps", () => {
   const empty: CompsView = { status: "no_peer_set" };
 
@@ -208,6 +236,11 @@ describe("plain-English company description", () => {
     expect(await generateAboutSummary("AAPL", "Apple Inc.", { db, llm, now: () => FIXED_NOW })).toBe("generated");
     expect(requests[0]).toMatchObject({ tier: "deep", purpose: "business_model" });
     expect(requests[0]!.prompt).toContain("<business>");
+    expect(requests[0]!.prompt).toContain("<results_discussion>");
+    const revenue = JSON.parse(/<revenue>\n(.*)\n<\/revenue>/.exec(requests[0]!.prompt)![1]!) as RevenuePeriod[];
+    expect(revenue.map((r) => r.period)).toEqual(["FY2025", "Q3 FY26"]);
+    expect(revenue[0]!.revenue_usd_billions).toBeGreaterThan(300);
+    expect(revenue[1]!.change_vs_year_earlier_pct).toBeCloseTo(16.3, 0); // $109.4B vs. $94.0B
     expect(await readAboutSummary(db, "AAPL")).toMatchObject({ description: expect.stringContaining("phones") });
 
     expect(await generateAboutSummary("AAPL", "Apple Inc.", { db, llm, now: () => FIXED_NOW })).toBe("skipped");

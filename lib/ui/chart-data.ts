@@ -4,7 +4,7 @@ import { THEME } from "./theme";
 export type ChartRange = "1M" | "3M" | "6M" | "YTD" | "1Y";
 export const CHART_RANGES: ChartRange[] = ["1M", "3M", "6M", "YTD", "1Y"];
 
-/** Marker event types, in display priority (a day with several types shows the first). */
+/** Marker event types, in display priority (a day with several types above or below the line shows the first). */
 export const MARKER_TYPES = ["earnings", "8k", "periodic_filing", "insider"] as const;
 export type MarkerType = (typeof MARKER_TYPES)[number];
 
@@ -69,13 +69,19 @@ const STYLE: Record<MarkerType, Omit<MarkerSpec, "id" | "time">> = {
   insider: { position: "belowBar", shape: "circle", color: THEME.faint, size: 0.6 },
 };
 
-/** One marker per bar date, styled by the highest-priority event type that day. */
+/**
+ * Up to two markers per bar date, one above the line and one below, each styled by the
+ * highest-priority event type on that side. Some companies (NVDA) file their 10-Q the same day as
+ * their earnings release, so a single marker per day would hide the 10-Q.
+ */
 export function buildMarkers(groups: Map<string, EventItem[]>): MarkerSpec[] {
   return [...groups.entries()]
-    .map(([time, events]) => {
-      const top = MARKER_TYPES.find((t) => events.some((e) => e.type === t)) ?? "8k";
-      return { id: time, time, ...STYLE[top] };
-    })
+    .flatMap(([time, events]) =>
+      (["aboveBar", "belowBar"] as const).flatMap((position) => {
+        const top = MARKER_TYPES.find((t) => STYLE[t].position === position && events.some((e) => e.type === t));
+        return top ? [{ id: time, time, ...STYLE[top] }] : [];
+      }),
+    )
     .sort((a, b) => a.time.localeCompare(b.time));
 }
 

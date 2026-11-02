@@ -89,10 +89,22 @@ describe("chart data", () => {
 
     const markers = buildMarkers(groups);
     expect(markers.map((m) => [m.id, m.shape, m.position])).toEqual([
-      ["2026-06-11", "circle", "aboveBar"], // earnings wins over insider
+      ["2026-06-11", "circle", "aboveBar"], // earnings
+      ["2026-06-11", "circle", "belowBar"], // insider, the same day: below the line, so both show
       ["2026-06-16", "square", "aboveBar"],
+      ["2026-06-16", "circle", "belowBar"],
     ]);
     expect(groupEventsByBar(events, bars, ["earnings"]).size).toBe(1);
+  });
+
+  it("shows a 10-Q filed the same day as earnings (how NVDA files), not just the earnings marker", () => {
+    const groups = groupEventsByBar([ev("e", "2026-08-26", "earnings"), ev("q", "2026-08-26", "periodic_filing")], ["2026-08-26"], ["earnings", "periodic_filing"]);
+    expect(buildMarkers(groups).map((m) => m.shape)).toEqual(["circle", "triangle"]);
+  });
+
+  it("a day with earnings and an 8-K shares one marker above the line", () => {
+    const groups = groupEventsByBar([ev("e", "2026-08-26", "earnings"), ev("k", "2026-08-26", "8k")], ["2026-08-26"], ["earnings", "8k"]);
+    expect(buildMarkers(groups).map((m) => m.shape)).toEqual(["circle"]);
   });
 
   it("range starts", () => {

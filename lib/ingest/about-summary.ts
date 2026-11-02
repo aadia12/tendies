@@ -1,7 +1,8 @@
 import "server-only";
 import type { Db, Queryable } from "../db/client";
 import { hashLlmInput, type LlmClient } from "../llm/client";
-import { ABOUT_MAX_TOKENS, ABOUT_PROMPT_VERSION, ABOUT_SOURCE_CHARS, ABOUT_SYSTEM, aboutPrompt, AboutSchema } from "../llm/prompts/about";
+import { ABOUT_BUSINESS_CHARS, ABOUT_MAX_TOKENS, ABOUT_MDNA_CHARS, ABOUT_PROMPT_VERSION, ABOUT_SYSTEM, aboutPrompt, AboutSchema, type RevenuePeriod } from "../llm/prompts/about";
+import { periodLabel } from "../ui/format";
 import { claimIngest, releaseIngest } from "./lock";
 import { failedRecently, insertSummary } from "./summaries";
 
@@ -9,15 +10,51 @@ const PURPOSE = "business_model";
 
 const lockKey = (ticker: string) => `ai-about:${ticker}`;
 
-async function businessSource(q: Queryable, ticker: string): Promise<{ form: string; text: string } | null> {
-  const [row] = await q.query<{ form: string; text: string }>(
-    `select f.form, left(s.text, $2) as text
+interface AboutSource {
+  form: string;
+  business: string;
+  mdna: string | null;
+  revenue: RevenuePeriod[];
+}
+
+const sig = (v: number) => Number(v.toPrecision(3));
+
+/**
+ * The latest full year and quarter, each against a year earlier. Worked out here rather than left
+ * to the model, so a stated revenue change is always right.
+ */
+async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeriod[]> {
+  const rows = await q.query<{ period_type: string; fiscal_year: number; fiscal_period: string; value: number }>(
+    `select period_type, fiscal_year, fiscal_period, value from financial_facts
+     where ticker = $1 and metric = 'revenue' and period_type in ('annual', 'quarter') order by period_end desc`,
+    [ticker],
+  );
+  const pick = (type: string): RevenuePeriod[] => {
+    const latest = rows.find((r) => r.period_type === type);
+    if (!latest) return [];
+    const prior = rows.find((r) => r.period_type === type && r.fiscal_year === latest.fiscal_year - 1 && r.fiscal_period === latest.fiscal_period);
+    return [
+      {
+        period: periodLabel(latest.fiscal_year, type === "annual" ? "FY" : latest.fiscal_period),
+        revenue_usd_billions: sig(latest.value / 1e9),
+        change_vs_year_earlier_pct: prior && prior.value > 0 ? sig((latest.value / prior.value - 1) * 100) : null,
+      },
+    ];
+  };
+  return [...pick("annual"), ...pick("quarter")];
+}
+
+async function aboutSource(q: Queryable, ticker: string): Promise<AboutSource | null> {
+  const [row] = await q.query<{ form: string; business: string; mdna: string | null }>(
+    `select f.form, left(s.text, $2) as business,
+            (select left(m.text, $3) from filing_sections m
+             where m.accession_no = s.accession_no and m.section in ('10K_7_mdna', 'S1_mdna') limit 1) as mdna
      from filing_sections s join filings f using (accession_no)
      where f.ticker = $1 and s.section in ('10K_1_business', 'S1_business')
      order by f.filing_date desc limit 1`,
-    [ticker, ABOUT_SOURCE_CHARS],
+    [ticker, ABOUT_BUSINESS_CHARS, ABOUT_MDNA_CHARS],
   );
-  return row ?? null;
+  return row ? { ...row, revenue: await revenueFigures(q, ticker) } : null;
 }
 
 export async function readAboutSummary(q: Queryable, ticker: string): Promise<{ description: string; generatedAt: string } | null> {
@@ -28,23 +65,23 @@ export async function readAboutSummary(q: Queryable, ticker: string): Promise<{ 
   return row ? { description: row.content_json.description, generatedAt: row.generated_at } : null;
 }
 
-/** Due when there's none yet, the prompt changed, or a new filing changed the source. */
+/** Due when there's none yet, the prompt changed, or a new 10-K or 10-Q changed the source or revenue figures. */
 export async function aboutSummaryDue(q: Queryable, ticker: string, now: Date): Promise<boolean> {
-  const source = await businessSource(q, ticker);
+  const source = await aboutSource(q, ticker);
   if (!source) return false;
   if (await failedRecently(q, { purpose: PURPOSE, ticker }, now)) return false;
   const [prev] = await q.query<{ input_hash: string; prompt_version: string }>(
     "select input_hash, prompt_version from ai_summaries where ticker = $1 and kind = 'business_model' order by generated_at desc limit 1",
     [ticker],
   );
-  return !prev || prev.prompt_version !== ABOUT_PROMPT_VERSION || prev.input_hash !== hashLlmInput(source.text);
+  return !prev || prev.prompt_version !== ABOUT_PROMPT_VERSION || prev.input_hash !== hashLlmInput(source);
 }
 
 export async function generateAboutSummary(ticker: string, companyName: string, deps: { db: Db; llm: LlmClient; now?: () => Date }): Promise<"generated" | "skipped"> {
   const now = deps.now ?? (() => new Date());
   const { db } = deps;
   if (!(await aboutSummaryDue(db, ticker, now()))) return "skipped";
-  const source = await businessSource(db, ticker);
+  const source = await aboutSource(db, ticker);
   if (!source || !(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
   try {
     const result = await deps.llm.generate({
@@ -52,11 +89,11 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
       ticker,
       tier: "deep",
       system: ABOUT_SYSTEM,
-      prompt: aboutPrompt(companyName, source.form, source.text),
+      prompt: aboutPrompt({ company: companyName, ...source }),
       schema: AboutSchema,
       maxTokens: ABOUT_MAX_TOKENS,
       promptVersion: ABOUT_PROMPT_VERSION,
-      inputHash: hashLlmInput(source.text),
+      inputHash: hashLlmInput(source),
     });
     await insertSummary(db, { ticker, kind: "business_model", result, content: result.data, generatedAt: now(), expiresAt: null });
     await releaseIngest(db, lockKey(ticker), now(), { status: "ok" });

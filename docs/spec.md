@@ -149,7 +149,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | Comps multiples | Recomputed on every read from stored prices and facts (no LLM); peers' closes refreshed by one batched `/eod/latest` call | New financial facts | 1 trading day |
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
-| AI: business model | Weekly, only if `input_hash` changed | New 10-K | 7 days |
+| AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
 | AI: long/short arguments | Weekly, only if `input_hash` changed | New 10-K, 10-Q, or earnings | 7 days |
 | AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
 | AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |

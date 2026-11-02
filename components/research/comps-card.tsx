@@ -1,39 +1,11 @@
 import Link from "next/link";
+import { CompsTable } from "@/components/research/comps-table";
 import { Card } from "@/components/ui/card";
-import type { CompanyMultiples, MultipleKey } from "@/lib/comps/multiples";
+import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
-import { companyName, formatDate, formatMoney, formatMultiple, formatPercent } from "@/lib/ui/format";
-
-const LABELS: Record<MultipleKey, { label: string; title: string }> = {
-  marketCap: { label: "Market cap", title: "Latest close × shares outstanding" },
-  evSales: { label: "EV / Sales", title: "What the whole business is worth (enterprise value) compared with its sales over the last twelve months" },
-  evEbitda: { label: "EV / EBITDA", title: "What the whole business is worth (enterprise value) compared with its operating profit before depreciation and amortization, over the last twelve months" },
-  pe: { label: "P/E", title: "Share price compared with earnings per share over the last twelve months" },
-  grossMargin: { label: "Gross margin", title: "Trailing twelve months" },
-  operatingMargin: { label: "Op. margin", title: "Trailing twelve months" },
-  revenueGrowth: { label: "Rev. growth", title: "Trailing twelve months vs. the twelve months before" },
-  pb: { label: "P/B", title: "Market cap / common equity (equity less preferred)" },
-  roe: { label: "ROE", title: "Trailing net income to common / average common equity" },
-};
-
-const MULTIPLES = new Set<MultipleKey>(["pe", "evSales", "evEbitda", "pb"]);
-
-function cell(row: CompanyMultiples, key: MultipleKey): { text: string; title?: string } {
-  const v = row[key];
-  if (key === "pe" && v == null && row.notes.includes("eps_not_positive")) {
-    return { text: "NM", title: "Not meaningful: losses over the last twelve months" };
-  }
-  if (key === "evEbitda" && v == null && row.notes.includes("ebitda_not_positive")) {
-    return { text: "NM", title: "Not meaningful: no operating profit over the last twelve months" };
-  }
-  if (key === "marketCap") {
-    const approx = row.notes.includes("shares_approx");
-    return { text: `${formatMoney(v)}${approx && v != null ? "*" : ""}`, title: approx ? "Approximate: uses diluted weighted-average shares" : undefined };
-  }
-  if (MULTIPLES.has(key)) return { text: formatMultiple(v) };
-  return { text: formatPercent(v) };
-}
+import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
+import { formatDate, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -47,69 +19,19 @@ function comparison(data: CompsData): string | null {
     const m = data.medians[k];
     if (diff == null || t == null || m == null) continue;
     const word = diff >= 0 ? "premium" : "discount";
-    return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to these peers on ${PLAIN_NAMES[k] ?? LABELS[k].label} (${formatMultiple(t)} vs. ${formatMultiple(m)}).`;
+    return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to these peers on ${PLAIN_NAMES[k] ?? COLUMN_LABELS[k].label} (${formatMultiple(t)} vs. ${formatMultiple(m)}).`;
   }
   return null;
 }
 
-function CompsTable({ data, analysis, customizeHref }: { data: CompsData; analysis: CompsAnalysisView; customizeHref?: string }) {
+function CompsBody({ data, analysis, customizeHref }: { data: CompsData; analysis: CompsAnalysisView; customizeHref?: string }) {
   const anyApprox = [data.target, ...data.peers].some((r) => r.marketCap != null && r.notes.includes("shares_approx"));
   const anyNoPrice = [data.target, ...data.peers].some((r) => r.price == null);
   const anyAnnual = [data.target, ...data.peers].some((r) => r.notes.includes("ttm_annual"));
 
   return (
     <div>
-      <div className="-mx-4 overflow-x-auto sm:-mx-5">
-        <table className="w-full min-w-[640px] border-collapse text-right text-sm tabular-nums">
-          <thead>
-            <tr className="border-b border-line text-xs text-muted">
-              <th className="sticky left-0 bg-surface px-4 py-2 text-left font-normal sm:px-5">Company</th>
-              {data.columns.map((k) => (
-                <th key={k} className="px-3 py-2 font-normal" title={LABELS[k].title}>
-                  {LABELS[k].label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {[data.target, ...data.peers].map((row, i) => {
-              const isTarget = i === 0;
-              return (
-                <tr key={row.ticker} className={`border-b border-line ${isTarget ? "bg-subtle font-medium" : ""}`}>
-                  <th scope="row" className={`sticky left-0 px-4 py-2 text-left font-normal sm:px-5 ${isTarget ? "bg-subtle" : "bg-surface"}`}>
-                    {isTarget ? (
-                      <span className="font-semibold text-ink">{row.ticker}</span>
-                    ) : (
-                      <Link href={`/stock/${row.ticker}`} className="font-semibold text-ink hover:text-accent">
-                        {row.ticker}
-                      </Link>
-                    )}
-                    <span className="ml-2 text-xs text-muted">{isTarget ? "This company" : companyName(row.name)}</span>
-                  </th>
-                  {data.columns.map((k) => {
-                    const c = cell(row, k);
-                    return (
-                      <td key={k} title={c.title} className={`px-3 py-2 ${c.text === "—" ? "text-faint" : "text-ink"}`}>
-                        {c.text}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-            <tr className="text-muted">
-              <th scope="row" className="sticky left-0 bg-surface px-4 py-2 text-left text-xs font-normal uppercase tracking-wide sm:px-5">
-                Peer median
-              </th>
-              {data.columns.map((k) => (
-                <td key={k} className="px-3 py-2">
-                  {k === "marketCap" ? formatMoney(data.medians[k]) : MULTIPLES.has(k) ? formatMultiple(data.medians[k]) : formatPercent(data.medians[k])}
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <CompsTable data={data} />
 
       {data.peers.some((p) => p.rationale) && (
         <details className="mt-4 text-sm">
@@ -172,7 +94,7 @@ export function CompsCard({ comps, footer }: { comps: CompsView; footer?: string
       : null;
   return (
     <Card title="Comps" asOf={asOf}>
-      {comps.status === "ready" && <CompsTable data={comps.data} analysis={comps.analysis} customizeHref={footer} />}
+      {comps.status === "ready" && <CompsBody data={comps.data} analysis={comps.analysis} customizeHref={footer} />}
       {comps.status === "building" && (
         <div className="py-8 text-center">
           <p className="text-sm text-ink">Gathering peer data…</p>
