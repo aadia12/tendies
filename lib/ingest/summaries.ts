@@ -24,13 +24,19 @@ const FAILURE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 /**
  * A call that failed may still have been billed, so the same request isn't retried for a day.
- * Without this, a page reload or a repeat click could spend credits on every attempt.
+ * That includes a call that succeeded but whose result never got saved. Without this, a page
+ * reload or a repeat click could spend credits on every attempt.
  */
 export async function failedRecently(q: Queryable, match: { purpose: string; ticker: string; inputHash?: string }, now: Date): Promise<boolean> {
   const rows = await q.query(
-    `select 1 from llm_calls
-     where purpose = $1 and ticker = $2 and status in ('error', 'refused') and called_at > $3
-       and ($4::text is null or input_hash = $4) limit 1`,
+    `select 1 from llm_calls l
+     where l.purpose = $1 and l.ticker = $2 and l.called_at > $3
+       and ($4::text is null or l.input_hash = $4)
+       and (l.status in ('error', 'refused')
+            or (l.status = 'ok' and not exists (
+              select 1 from ai_summaries s
+              where s.ticker = l.ticker and s.input_hash = l.input_hash and s.prompt_version = l.prompt_version)))
+     limit 1`,
     [match.purpose, match.ticker, new Date(now.getTime() - FAILURE_COOLDOWN_MS).toISOString(), match.inputHash ?? null],
   );
   return rows.length > 0;

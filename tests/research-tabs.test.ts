@@ -190,6 +190,25 @@ describe("plain-English company description", () => {
   });
 });
 
+describe("a paid call whose result can't be saved", () => {
+  it("isn't paid for again on the next page load", async () => {
+    const { llm, requests } = fakeLlm(JSON.stringify({ metrics: [] }));
+    const deps = { db, edgar: fixtureDeps(db).edgar, llm, now: () => FIXED_NOW };
+    await db.query("alter table ai_summaries drop constraint ai_summaries_kind_check");
+    await db.query("alter table ai_summaries add constraint ai_summaries_kind_check check (kind <> 'key_metrics')");
+    try {
+      await expect(generateBusinessMetrics("JPM", "JPMorgan", deps)).rejects.toThrow();
+      expect(requests).toHaveLength(1);
+      expect(await generateBusinessMetrics("JPM", "JPMorgan", deps)).toBe("skipped");
+      expect(requests).toHaveLength(1);
+    } finally {
+      await db.query("alter table ai_summaries drop constraint ai_summaries_kind_check");
+      await db.query("alter table ai_summaries add constraint ai_summaries_kind_check check (kind in ('business_model', 'long_short', 'earnings', 'event', 'comps', 'key_metrics'))");
+      await db.query("delete from llm_calls where ticker = 'JPM'");
+    }
+  });
+});
+
 describe("business metrics", () => {
   const metric = (over: Partial<BusinessMetric>): BusinessMetric => ({ name: "Stores", latest: "1,234", year_ago: null, period: "Q1", quote: "we operated 1,234 stores", ...over });
   const source = "In the quarter\n we operated   1,234 stores across the country, serving 5.2 million customers.";
