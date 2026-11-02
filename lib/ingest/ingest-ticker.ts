@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { Db, Queryable } from "../db/client";
 import { logger } from "../log";
 import { recentFilings, type EdgarClient } from "../providers/edgar/client";
@@ -11,7 +12,7 @@ import { buildEvents, existingAccessions, storedFilings, upsertEvents, upsertFil
 import { PERIODIC_FORMS, REGISTRATION_FORMS, selectSectionSource } from "./forms";
 import { claimIngest, releaseIngest } from "./lock";
 import { filterBars, planPriceFetch, upsertPriceBars } from "./prices";
-import { FetchTracker } from "./refresh-log";
+import { FetchTracker, getRefreshEntry } from "./refresh-log";
 import { extractSections, isTextExtracted, saveSections } from "./sections";
 import { classifyFiler, isBankSic, type FilerType } from "./scope-guard";
 import { upsertRows } from "./upsert";
@@ -101,14 +102,19 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
     });
 
     // 2. Financial facts: event-driven. Only refetch companyfacts for a new 10-K/10-Q/amendment.
-    if (newPeriodic.length > 0 || !(await hasFacts(db, ticker))) {
+    // The metric map changing also counts: otherwise a newly mapped tag waits for the next filing.
+    const metricMap = await loadMetricMap(db);
+    const mapHash = createHash("sha256").update(JSON.stringify(metricMap)).digest("hex");
+    const mapChanged = (await getRefreshEntry(db, "edgar", `facts-map:${ticker}`))?.etag !== mapHash;
+    if (newPeriodic.length > 0 || mapChanged || !(await hasFacts(db, ticker))) {
       const cf = await tracker.track("edgar", `companyfacts:${ticker}`, () => deps.edgar.getCompanyFacts(entry.cik), (r) => r?.etag ?? null);
       if (!cf) {
         warnings.push("EDGAR has no XBRL financial data for this company yet.");
       } else {
-        const rows = normalizeFacts(cf.data, await loadMetricMap(db), fye);
+        const rows = normalizeFacts(cf.data, metricMap, fye);
         changes.financial_facts = await db.tx((q) => upsertFacts(q, ticker, rows));
       }
+      tracker.record("edgar", `facts-map:${ticker}`, "ok", mapHash, null);
     }
 
     // 3. Earnings: recomputed from filings + facts every run (no fetch; unchanged rows aren't touched).

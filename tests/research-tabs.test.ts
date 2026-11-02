@@ -64,6 +64,15 @@ describe("EV / EBITDA", () => {
     expect(m.evEbitda).toBeCloseTo(1200 / 100); // (20 + 5) * 4
   });
 
+  it("adds separately reported depreciation and amortization when there's no combined line", () => {
+    const base = inputs(20, null);
+    const parts = (metric: string, value: number) => [1, 2, 3, 4].map((q) => quarter(metric, q, value));
+    const both = computeMultiples({ ...base, quarters: [...base.quarters, ...parts("depreciation", 4), ...parts("amortization_intangibles", 1)] }, "standard");
+    expect(both.evEbitda).toBeCloseTo(1200 / 100); // (20 + 4 + 1) * 4
+    const depreciationOnly = computeMultiples({ ...base, quarters: [...base.quarters, ...parts("depreciation", 5)] }, "standard");
+    expect(depreciationOnly.evEbitda).toBeCloseTo(1200 / 100);
+  });
+
   it("is blank without depreciation data, and flagged when EBITDA isn't positive", () => {
     expect(computeMultiples(inputs(20, null), "standard").evEbitda).toBeNull();
     const loss = computeMultiples(inputs(-20, 5), "standard");
@@ -128,6 +137,29 @@ describe("banks vs. other companies", () => {
     expect(keyMetricsFor(true)).not.toContain("gross_margin");
     expect(keyMetricsFor(true)).toContain("total_deposits");
     expect(keyMetricsFor(false)).toEqual(expect.arrayContaining(["gross_margin", "operating_margin", "net_margin", "operating_cash_flow", "capex"]));
+  });
+});
+
+describe("a change to the metric map", () => {
+  const facts = (requests: string[]) => requests.filter((u) => u.includes("companyfacts"));
+
+  it("re-pulls a company's facts once, without waiting for its next filing", async () => {
+    const unchanged = fixtureDeps(db);
+    await ingestTicker("NVDA", unchanged);
+    expect(facts(unchanged.edgarRequests)).toEqual([]);
+
+    await db.query("insert into metric_map (source_tag, metric, priority, period_kind, unit, statement) values ('us-gaap:TestNewTag', 'test_metric', 1, 'duration', 'USD', 'income')");
+    try {
+      const changed = fixtureDeps(db);
+      await ingestTicker("NVDA", changed);
+      expect(facts(changed.edgarRequests)).toHaveLength(1);
+      const again = fixtureDeps(db);
+      await ingestTicker("NVDA", again);
+      expect(facts(again.edgarRequests)).toEqual([]);
+    } finally {
+      await db.query("delete from metric_map where source_tag = 'us-gaap:TestNewTag'");
+      await ingestTicker("NVDA", fixtureDeps(db));
+    }
   });
 });
 

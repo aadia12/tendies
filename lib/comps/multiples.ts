@@ -239,9 +239,13 @@ export function computeMultiples(c: CompanyInputs, kind: CompsKind): CompanyMult
       out.enterpriseValue = marketCap + (debt ?? 0) - (cash ?? 0) - sti;
     }
     out.evSales = ttmRevenue != null && ttmRevenue > 0 ? ratio(out.enterpriseValue, ttmRevenue) : null;
-    // EBITDA = operating income + depreciation and amortization, which come from the cash-flow statement.
+    // EBITDA = operating income + depreciation and amortization. Some filers report those two
+    // separately, with no combined line; a missing amortization line just means there's little of it.
     const operatingIncome = basis?.value("operating_income") ?? null;
-    const depreciation = basis?.value("depreciation_amortization") ?? null;
+    const depreciationOnly = basis?.value("depreciation") ?? null;
+    const depreciation =
+      basis?.value("depreciation_amortization") ??
+      (depreciationOnly != null ? depreciationOnly + (basis?.value("amortization_intangibles") ?? 0) : null);
     if (operatingIncome != null && depreciation != null) {
       const ebitda = operatingIncome + depreciation;
       if (ebitda > 0) out.evEbitda = ratio(out.enterpriseValue, ebitda);

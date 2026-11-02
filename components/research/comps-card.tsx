@@ -35,6 +35,8 @@ function cell(row: CompanyMultiples, key: MultipleKey): { text: string; title?: 
   return { text: formatPercent(v) };
 }
 
+const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
+
 /** Plain (non-AI) comparison to the peer median, e.g. "AAPL trades at a 99% premium to the peer median P/E." */
 function comparison(data: CompsData): string | null {
   const key: MultipleKey = data.kind === "bank" ? "pb" : "pe";
@@ -45,13 +47,14 @@ function comparison(data: CompsData): string | null {
     const m = data.medians[k];
     if (diff == null || t == null || m == null) continue;
     const word = diff >= 0 ? "premium" : "discount";
-    return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to the peer median ${LABELS[k].label} (${formatMultiple(t)} vs. ${formatMultiple(m)}).`;
+    return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to these peers on ${PLAIN_NAMES[k] ?? LABELS[k].label} (${formatMultiple(t)} vs. ${formatMultiple(m)}).`;
   }
   return null;
 }
 
 function CompsTable({ data, analysis, customizeHref }: { data: CompsData; analysis: CompsAnalysisView; customizeHref?: string }) {
-  const anyApprox = [data.target, ...data.peers].some((r) => r.notes.includes("shares_approx"));
+  const anyApprox = [data.target, ...data.peers].some((r) => r.marketCap != null && r.notes.includes("shares_approx"));
+  const anyNoPrice = [data.target, ...data.peers].some((r) => r.price == null);
   const anyAnnual = [data.target, ...data.peers].some((r) => r.notes.includes("ttm_annual"));
 
   return (
@@ -131,6 +134,7 @@ function CompsTable({ data, analysis, customizeHref }: { data: CompsData; analys
           file with the SEC. Figures cover the last twelve months and use end-of-day prices. EV (enterprise value) is the approximate worth of the whole business:
           market cap plus long-term debt, minus cash. EBITDA is operating income plus depreciation and amortization. NM means not meaningful, — means not available.
           {anyApprox && " * Market cap is approximate."}
+          {anyNoPrice && " A company with no market cap doesn't have a price on file yet, so its valuation figures are blank."}
           {anyAnnual && " Some figures use the latest full year."}
         </p>
         {customizeHref && (

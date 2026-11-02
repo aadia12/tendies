@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 
-export const EVENT_PROMPT_VERSION = "event-2";
+export const EVENT_PROMPT_VERSION = "event-3";
 /** Output ceiling, thinking included. A summary needs far less; this leaves room not to truncate. */
 export const EVENT_MAX_TOKENS = 800;
 
@@ -18,7 +18,7 @@ Return:
 - summary: 1 or 2 short sentences, at most 40 words in total. Say what happened and, if the filing makes it clear, why it matters to the company. For an earnings release, give revenue and profit and whether each rose or fell.
 
 Rules:
-- Write as you would to a friend: everyday words and short sentences. Replace jargon with plain words, such as "sales" for "net sales", "profit per share" for "diluted EPS", and "company stock awards" for "RSUs".
+- Write as you would to a friend: everyday words and short sentences. Replace jargon with plain words, such as "sales" for "net sales", "profit per share" for "diluted EPS", "company stock awards" for "RSUs", and "gross profit" when "gross margin" means a dollar amount.
 - Use only the filing text. Never add outside facts or estimate a number the filing doesn't state.
 - Stay factual. Don't recommend buying or selling, predict the stock's move, or call the news good or bad.
 - If the filing is routine, say so plainly in one sentence.

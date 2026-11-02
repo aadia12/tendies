@@ -63,9 +63,9 @@ export async function getRefreshEntry(
   q: Queryable,
   source: RefreshSource,
   key: string,
-): Promise<{ last_fetched_at: string; status: RefreshStatus } | null> {
-  const [row] = await q.query<{ last_fetched_at: string; status: RefreshStatus }>(
-    "select last_fetched_at, status from refresh_log where source = $1 and key = $2",
+): Promise<{ last_fetched_at: string; status: RefreshStatus; etag: string | null } | null> {
+  const [row] = await q.query<{ last_fetched_at: string; status: RefreshStatus; etag: string | null }>(
+    "select last_fetched_at, status, etag from refresh_log where source = $1 and key = $2",
     [source, key],
   );
   return row ?? null;

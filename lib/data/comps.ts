@@ -16,7 +16,7 @@ import { getRefreshEntry } from "../ingest/refresh-log";
 
 const FLOW_METRICS = [
   "revenue", "eps_diluted", "gross_profit", "cost_of_revenue", "operating_income", "net_income",
-  "net_income_to_common", "shares_diluted_weighted", "depreciation_amortization",
+  "net_income_to_common", "shares_diluted_weighted", "depreciation_amortization", "depreciation", "amortization_intangibles",
 ];
 const INSTANT_METRICS = ["shares_outstanding", "long_term_debt", "cash_and_equivalents", "short_term_investments", "stockholders_equity", "preferred_equity"];
 

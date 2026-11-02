@@ -78,7 +78,7 @@ export function FinancialsExplorer({ data, isBank, initialMetric }: { data: Full
                       const isSelected = m === selected;
                       return (
                         <tr key={m} onClick={() => setSelected(m)} className={`cursor-pointer border-b border-line ${isSelected ? "bg-subtle" : "hover:bg-subtle"}`}>
-                          <th scope="row" className={`sticky left-0 whitespace-nowrap px-4 py-2 text-left font-normal sm:px-5 ${isSelected ? "bg-subtle font-medium text-accent" : "bg-surface text-body"}`}>
+                          <th scope="row" className={`sticky left-0 z-10 whitespace-nowrap px-4 py-2 text-left font-normal sm:px-5 ${isSelected ? "bg-subtle font-medium text-accent" : "bg-surface text-body"}`}>
                             <button type="button" onClick={() => setSelected(m)} className="text-left hover:text-accent">
                               {label(m)}
                             </button>
