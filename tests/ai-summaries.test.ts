@@ -2,11 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "@/lib/db/client";
 import { readComps, type CompsData } from "@/lib/data/comps";
 import { getTickerOverview } from "@/lib/data/get-ticker-overview";
-import { buildComps } from "@/lib/ingest/comps";
+import { buildComps, compsLockKey } from "@/lib/ingest/comps";
 import { compsAnalysisDue, generateCompsAnalysis, readCompsAnalysis } from "@/lib/ingest/comps-analysis";
 import { loadEventText, MAX_EVENT_TEXT_CHARS, parseExhibitNames } from "@/lib/ingest/event-text";
 import { summarizeEvent } from "@/lib/ingest/event-summary";
 import { ingestTicker } from "@/lib/ingest/ingest-ticker";
+import { claimIngest, releaseIngest } from "@/lib/ingest/lock";
 import { extractTenQMdna, htmlToLines } from "@/lib/ingest/sections";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type LlmClient, type LlmRequest, type LlmTransport } from "@/lib/llm/client";
@@ -240,6 +241,39 @@ describe("comps analysis", () => {
     const bare = { ...comps.target, evSales: null, pe: null, grossMargin: null, operatingMargin: null, revenueGrowth: null };
     expect(compsAnalyzable({ ...comps, target: bare })).toBe(false);
     expect(compsAnalyzable(comps)).toBe(true);
+  });
+
+  it("a page poll during a running build doesn't write an analysis from mid-build figures", async () => {
+    const { llm, requests } = fakeLlm(db);
+    const source = { method: "manual" as const, pick: async () => ["NVDA", "GPRE"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) }; // differs from the stored set, so a build is due
+    const tasks: (() => Promise<unknown>)[] = [];
+    await claimIngest(db, compsLockKey("AAPL"), FIXED_NOW); // another request's build is running
+    try {
+      await getTickerOverview("AAPL", { ...fixtureDeps(db), peerSource: source, llm, schedule: (t) => void tasks.push(t) });
+      for (const t of tasks) await t();
+      expect(requests).toHaveLength(0);
+    } finally {
+      await releaseIngest(db, compsLockKey("AAPL"), FIXED_NOW, { status: "ok" });
+    }
+  });
+
+  it("waits for the ticker's own refresh before writing, so a new filing can't cause a second call", async () => {
+    const stale = new Date(FIXED_NOW.getTime() + 3 * DAY); // past the 24-hour filings threshold
+    const { llm, requests } = fakeLlm(db, () => stale);
+    const source = { method: "manual" as const, pick: async () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) };
+    const tasks: (() => Promise<unknown>)[] = [];
+    const overview = await getTickerOverview("AAPL", { ...fixtureDeps(db, stale), peerSource: source, llm, schedule: (t) => void tasks.push(t) });
+    expect(overview.status).toBe("stale-refreshing");
+    expect(tasks).toHaveLength(2);
+
+    let analysisFinished = false;
+    const analysis = tasks[1]!().then(() => (analysisFinished = true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(analysisFinished).toBe(false); // held until the refresh task settles
+    expect(requests).toHaveLength(0);
+    await tasks[0]!();
+    await analysis;
+    expect(requests).toHaveLength(1);
   });
 
   it("the page shows pending, then the analysis, and never builds it with AI off", async () => {

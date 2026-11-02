@@ -59,17 +59,22 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
+  let refreshDone = Promise.resolve();
   if (freshness.stale) {
-    schedule(async () => {
-      try {
-        const result = await ingestTicker(ticker, d);
-        log.info("background refresh", { ticker, status: result.status });
-      } catch (e) {
-        log.error("background refresh failed", { ticker, error: e instanceof Error ? e.message : String(e) });
-      }
+    refreshDone = new Promise((resolve) => {
+      schedule(async () => {
+        try {
+          const result = await ingestTicker(ticker, d);
+          log.info("background refresh", { ticker, status: result.status });
+        } catch (e) {
+          log.error("background refresh failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+        } finally {
+          resolve();
+        }
+      });
     });
   }
-  const comps = await compsFor(ticker, data, d, now(), schedule);
+  const comps = await compsFor(ticker, data, d, now(), schedule, refreshDone);
   return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...data };
 }
 
@@ -80,6 +85,8 @@ async function compsFor(
   d: OverviewDeps,
   now: Date,
   schedule: (task: () => Promise<unknown>) => void,
+  /** Settles when this request's background refresh of the ticker itself is finished. */
+  refreshDone: Promise<void> = Promise.resolve(),
 ): Promise<CompsView> {
   const source = d.peerSource ?? manualPeerSource;
   const { company } = data;
@@ -97,16 +104,21 @@ async function compsFor(
 
   if (needed || analysisDue) {
     schedule(async () => {
+      let buildRunningElsewhere = false;
       if (needed) {
         try {
           const result = await buildComps(ticker, { ...d, peerSource: source });
           log.info("comps build", { ticker, status: result.status });
+          buildRunningElsewhere = result.status === "busy";
         } catch (e) {
           log.error("comps build failed", { ticker, error: e instanceof Error ? e.message : String(e) });
         }
       }
-      if (d.llm) {
+      // Page polling can start this task mid-build, and mid-refresh figures would waste a paid call.
+      // The task that owns the build writes the analysis when it finishes.
+      if (d.llm && !buildRunningElsewhere) {
         try {
+          await refreshDone;
           await generateCompsAnalysis(ticker, company, { db: d.db, llm: d.llm, now: d.now });
         } catch (e) {
           log.warn("comps analysis failed", { ticker, error: e instanceof Error ? e.message : String(e) });
