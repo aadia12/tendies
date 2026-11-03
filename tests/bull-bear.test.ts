@@ -85,9 +85,10 @@ describe("reading the answer", () => {
     expect(content.bulls[0]).toMatchObject({ label: "Big lead", point: "It leads the group.", fromOwnData: false });
   });
 
-  it("keeps points to two sentences, without splitting on decimals or abbreviations", () => {
-    expect(shortenPoint("Revenue hit $96.2B. Margins rose to 65.2%. Revenue hit $96.2B again.")).toBe("Revenue hit $96.2B. Margins rose to 65.2%.");
+  it("keeps points to three sentences at most, without splitting on decimals or abbreviations", () => {
+    expect(shortenPoint("Revenue hit $96.2B. Margins rose to 65.2%. A claim was denied. Revenue hit $96.2B again.")).toBe("Revenue hit $96.2B. Margins rose to 65.2%. A claim was denied.");
     expect(shortenPoint("It trades at 1.5x sales, near the U.S. average.")).toBe("It trades at 1.5x sales, near the U.S. average.");
+    expect(shortenPoint('One. Two says "suspicious." Three denies it. 24/7 Wall St. says four.')).toBe('One. Two says "suspicious." Three denies it.');
   });
 
   it("reads the tag for our own data, and takes it out of what the reader sees", () => {

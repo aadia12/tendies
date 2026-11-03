@@ -131,11 +131,12 @@ export function parseBullBear(text: string, citations: CitationSpan[], pageAges:
   return content;
 }
 
-const MAX_SENTENCES = 2;
-/** A sentence ends at punctuation followed by a capital, so "$96.2B" and "1.5x" don't split. */
-const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z])/;
+/** The prompt asks for two. Three is the ceiling, so a company's denial of a claim isn't cut off. */
+const MAX_SENTENCES = 3;
+/** A sentence ends at punctuation and a space, before a capital, digit, or quote, so "$96.2B" and "St. says" don't split. */
+const SENTENCE_BREAK = /(?<=[.!?]["”]?)\s+(?=[A-Z0-9"“$])/;
 
-/** The page has room for two sentences. Anything after that has been a repeat of what came before. */
+/** Anything past the ceiling has been a repeat of what came before. */
 export const shortenPoint = (point: string) => point.split(SENTENCE_BREAK).slice(0, MAX_SENTENCES).join(" ");
 
 const NUMBER = /\d[\d,]*(?:\.\d+)?/g;
