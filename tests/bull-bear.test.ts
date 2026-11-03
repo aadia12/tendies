@@ -6,7 +6,7 @@ import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, joinResearchBlocks, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { costMicros } from "@/lib/llm/config";
-import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, pageDate, parseBullBear, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
+import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
@@ -83,6 +83,11 @@ describe("reading the answer", () => {
   it("cleans up stray bold marks and a trailing colon on the intro", () => {
     const content = parseBullBear("BULL: **Big lead:** :: It **leads** the group.", [], new Map(), FIXED_NOW);
     expect(content.bulls[0]).toMatchObject({ label: "Big lead", point: "It leads the group.", fromOwnData: false });
+  });
+
+  it("keeps points to two sentences, without splitting on decimals or abbreviations", () => {
+    expect(shortenPoint("Revenue hit $96.2B. Margins rose to 65.2%. Revenue hit $96.2B again.")).toBe("Revenue hit $96.2B. Margins rose to 65.2%.");
+    expect(shortenPoint("It trades at 1.5x sales, near the U.S. average.")).toBe("It trades at 1.5x sales, near the U.S. average.");
   });
 
   it("reads the tag for our own data, and takes it out of what the reader sees", () => {
