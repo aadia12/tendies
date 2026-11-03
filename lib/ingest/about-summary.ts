@@ -8,7 +8,7 @@ import { failedRecently, insertSummary } from "./summaries";
 
 const PURPOSE = "business_model";
 
-const lockKey = (ticker: string) => `ai-about:${ticker}`;
+export const aboutLockKey = (ticker: string) => `ai-about:${ticker}`;
 
 interface AboutSource {
   form: string;
@@ -82,7 +82,7 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
   const { db } = deps;
   if (!(await aboutSummaryDue(db, ticker, now()))) return "skipped";
   const source = await aboutSource(db, ticker);
-  if (!source || !(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
+  if (!source || !(await claimIngest(db, aboutLockKey(ticker), now()))) return "skipped";
   try {
     const result = await deps.llm.generate({
       purpose: PURPOSE,
@@ -96,10 +96,10 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
       inputHash: hashLlmInput(source),
     });
     await insertSummary(db, { ticker, kind: "business_model", result, content: result.data, generatedAt: now(), expiresAt: null });
-    await releaseIngest(db, lockKey(ticker), now(), { status: "ok" });
+    await releaseIngest(db, aboutLockKey(ticker), now(), { status: "ok" });
     return "generated";
   } catch (e) {
-    await releaseIngest(db, lockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
+    await releaseIngest(db, aboutLockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
     throw e;
   }
 }

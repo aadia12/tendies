@@ -4,7 +4,7 @@ import type { Db } from "@/lib/db/client";
 import { bullBearDue, generateBullBear, readBullBear } from "@/lib/ingest/bull-bear";
 import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
-import { createLlmClient, joinResearchBlocks, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
+import { createLlmClient, joinResearchBlocks, type LlmTransport, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { costMicros } from "@/lib/llm/config";
 import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
@@ -47,7 +47,7 @@ beforeAll(async () => {
   for (const t of TICKERS) await ingestTicker(t, fixtureDeps(db));
 });
 beforeEach(async () => {
-  await db.query("delete from ai_summaries where kind = 'long_short'");
+  await db.query("delete from ai_summaries where kind in ('long_short', 'business_model', 'key_metrics')");
   await db.query("delete from llm_calls");
   await db.query("delete from refresh_log where key like 'ai-bull-bear:%'");
 });
@@ -55,13 +55,25 @@ afterAll(async () => {
   await db.close();
 });
 
+const GENERATE_REPLIES: Record<string, string> = {
+  business_model: JSON.stringify({ description: "It makes things.\n\nIt sells them." }),
+  business_metrics: JSON.stringify({ metrics: [] }),
+};
+
 function fakeLlm(transport: ResearchTransport = async () => reply(), now: () => Date = () => FIXED_NOW) {
   const requests: ResearchRequest[] = [];
+  /** Every paid job, in the order it finished. */
+  const order: string[] = [];
   const researchTransport: ResearchTransport = async (req) => {
     requests.push(req);
+    order.push(req.purpose);
     return transport(req);
   };
-  return { requests, llm: createLlmClient({ db, transport: null, researchTransport, budgetMicros: usdToMicros(1), now }) };
+  const generate: LlmTransport = async (req) => {
+    order.push(req.purpose);
+    return { text: GENERATE_REPLIES[req.purpose] ?? "{}", stopReason: "end_turn", refusalCategory: null, model: "claude-sonnet-5-5", attempts: [{ model: "claude-sonnet-5-5", inputTokens: 10, outputTokens: 10 }] };
+  };
+  return { requests, order, llm: createLlmClient({ db, transport: generate, researchTransport, budgetMicros: usdToMicros(1), now }) };
 }
 const company = (name: string, isBank = false) => ({ name, isBank });
 
@@ -278,6 +290,15 @@ describe("on the page", () => {
   };
   const bullBearRequests = (r: ResearchRequest[]) => r.filter((q) => q.purpose === "bull_bear");
 
+  it("runs after everything above it on the page, however the tasks are started", async () => {
+    const { llm, order } = fakeLlm();
+    const tasks: (() => Promise<unknown>)[] = [];
+    await overview(true, llm, tasks);
+    expect(tasks.length).toBeGreaterThanOrEqual(2);
+    await Promise.all([...tasks].reverse().map((t) => t())); // the research task starts first here, and still waits
+    expect(order).toEqual(["business_model", "business_metrics", "bull_bear"]);
+  });
+
   it("other tabs never spend on web research", async () => {
     const { llm, requests } = fakeLlm();
     const tasks: (() => Promise<unknown>)[] = [];
@@ -287,7 +308,7 @@ describe("on the page", () => {
     expect(o.bullBear.status).toBe("unavailable");
   });
 
-  it("its own tab shows pending, then the saved arguments", async () => {
+  it("a page that shows it has it pending, then shows the saved arguments", async () => {
     const { llm, requests } = fakeLlm();
     const tasks: (() => Promise<unknown>)[] = [];
     expect((await overview(true, llm, tasks)).bullBear.status).toBe("pending");

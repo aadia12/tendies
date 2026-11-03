@@ -59,7 +59,7 @@ The product is for retail investors, so every page stays simple and free of jarg
 
 | Tab | What it shows |
 | --- | --- |
-| Overview | Price chart with event markers, Key Metrics (5-8 rows, including up to 2 AI-pulled business metrics), plain-English company description, comps table with a short AI explanation |
+| Overview | Price chart with event markers, Key Metrics (5-8 rows, including up to 2 AI-pulled business metrics), plain-English company description, comps table with a short AI explanation, bull and bear arguments. Sections fill in from top to bottom |
 | Financials | Every stored metric by quarter or year. Clicking a metric charts it |
 | Comps | The comps table, where readers can add and remove tickers. Their picks live in the URL and never change the stored comp set. New tickers get a light ingest and one metered latest-price call if due |
 | Earnings | Past earnings and the estimated next report |
@@ -153,7 +153,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
 | AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
-| AI: bull and bear arguments | Only when the Bull & Bear tab is opened. Web results can't be hashed, and each run costs about $0.15, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
+| AI: bull and bear arguments | Only when the Overview or Bull & Bear tab is opened, and last, after the sections above it. Web results can't be hashed, and each run costs about $0.15, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
 | AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
 | AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |
 

@@ -12,7 +12,7 @@ const PURPOSE = "comps_analysis";
 /** Spec: comps narrative refreshes weekly, and only if its source data changed. */
 const ANALYSIS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const lockKey = (ticker: string) => `ai-comps:${ticker}`;
+export const compsAnalysisLockKey = (ticker: string) => `ai-comps:${ticker}`;
 
 export interface CompsAnalysis extends CompsAnalysisContent {
   generatedAt: string;
@@ -60,7 +60,7 @@ export async function generateCompsAnalysis(ticker: string, company: { name: str
   const { db } = deps;
   const data = await readComps(db, ticker, company.name, company.isBank);
   if (!data || !(await compsAnalysisDue(db, ticker, data, now()))) return "skipped";
-  if (!(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
+  if (!(await claimIngest(db, compsAnalysisLockKey(ticker), now()))) return "skipped";
   try {
     const input = compsAnalysisInput(data);
     const result = await deps.llm.generate({
@@ -83,11 +83,11 @@ export async function generateCompsAnalysis(ticker: string, company: { name: str
       generatedAt,
       expiresAt: new Date(generatedAt.getTime() + ANALYSIS_MAX_AGE_MS),
     });
-    await releaseIngest(db, lockKey(ticker), now(), { status: "ok" });
+    await releaseIngest(db, compsAnalysisLockKey(ticker), now(), { status: "ok" });
     log.info("generated", { ticker, cost_micros: result.costMicros });
     return "generated";
   } catch (e) {
-    await releaseIngest(db, lockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
+    await releaseIngest(db, compsAnalysisLockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
     throw e;
   }
 }

@@ -3,11 +3,11 @@ import { after } from "next/server";
 import { manualPeerSource, type PeerSource } from "../comps/peer-sources";
 import { getDb } from "../db";
 import { getEnv } from "../env";
-import { buildComps } from "../ingest/comps";
-import { aboutSummaryDue, generateAboutSummary, readAboutSummary } from "../ingest/about-summary";
+import { buildComps, compsLockKey } from "../ingest/comps";
+import { aboutLockKey, aboutSummaryDue, generateAboutSummary, readAboutSummary } from "../ingest/about-summary";
 import { bullBearDue, generateBullBear, readBullBear, type BullBear } from "../ingest/bull-bear";
-import { businessMetricsDue, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
-import { compsAnalysisDue, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
+import { businessMetricsDue, businessMetricsLockKey, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
+import { compsAnalysisDue, compsAnalysisLockKey, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
 import { waitForIngest } from "../ingest/lock";
 import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
@@ -29,16 +29,15 @@ export type BullBearView = { status: "ready"; data: BullBear; refreshing: boolea
 interface AiExtras {
   aboutAi: AboutAiView;
   businessMetrics: BusinessMetricsView;
-  bullBear: BullBearView;
 }
 
 export interface OverviewOptions {
-  /** Web research is the most expensive AI text, so only the tab that shows it asks for it. */
+  /** Web research is the most expensive AI text, so only the pages that show it ask for it. */
   writeBullBear?: boolean;
 }
 
 export type TickerOverview =
-  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView } & AiExtras & OverviewData)
+  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView; bullBear: BullBearView } & AiExtras & OverviewData)
   | { ticker: string; status: "unsupported"; reason: string; detail: string }
   | { ticker: string; status: "not_found"; detail: string };
 
@@ -63,7 +62,22 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
   const ticker = rawTicker.trim().toUpperCase();
   const now = d.now ?? (() => new Date());
   const historyDays = d.historyDays ?? 365;
-  const schedule = d.schedule ?? after;
+  const runAfterResponse = d.schedule ?? after;
+  // Tracked so the bull and bear research can wait for everything scheduled before it.
+  const earlier: Promise<void>[] = [];
+  const schedule = (task: () => Promise<unknown>) => {
+    earlier.push(
+      new Promise((resolve) => {
+        runAfterResponse(async () => {
+          try {
+            await task();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
+  };
 
   let data = await readOverview(d.db, ticker);
   if (!data) {
@@ -74,8 +88,9 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
     data = await readOverview(d.db, ticker);
     if (!data) throw new Error(`Ingest of ${ticker} finished but no data was stored`);
     const comps = await compsFor(ticker, data, d, now(), schedule);
-    const extras = await aiExtrasFor(ticker, data, d, now(), schedule, options);
-    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, ...extras, ...data };
+    const extras = await aiExtrasFor(ticker, data, d, now(), schedule);
+    const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
+    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, bullBear, ...extras, ...data };
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
@@ -95,8 +110,9 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
     });
   }
   const comps = await compsFor(ticker, data, d, now(), schedule, refreshDone);
-  const extras = await aiExtrasFor(ticker, data, d, now(), schedule, options, refreshDone);
-  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...extras, ...data };
+  const extras = await aiExtrasFor(ticker, data, d, now(), schedule, refreshDone);
+  const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
+  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, bullBear, ...extras, ...data };
 }
 
 /** Reads the comps table and schedules a background build when one is due (stale-while-revalidate). */
@@ -160,7 +176,6 @@ async function aiExtrasFor(
   d: OverviewDeps,
   now: Date,
   schedule: (task: () => Promise<unknown>) => void,
-  options: OverviewOptions,
   refreshDone: Promise<void> = Promise.resolve(),
 ): Promise<AiExtras> {
   const { llm } = d;
@@ -185,28 +200,45 @@ async function aiExtrasFor(
     });
   }
 
-  const bullBearIsDue = !!llm && !!options.writeBullBear && (await bullBearDue(d.db, ticker, now));
-  if (llm && bullBearIsDue) {
+  const about = await readAboutSummary(d.db, ticker);
+  const metrics = await readBusinessMetrics(d.db, ticker);
+  return {
+    aboutAi: about ? { status: "ready", ...about } : aboutDue ? { status: "pending" } : { status: "unavailable" },
+    businessMetrics: metrics ? { status: "ready", data: metrics } : metricsDue ? { status: "pending" } : { status: "unavailable" },
+  };
+}
+
+/**
+ * The bull and bear research goes last, so the page fills in from top to bottom. It waits for this
+ * request's work and for jobs other requests started, including any refresh that could land a new
+ * filing and mean paying for the research twice. The waits time out, so a stuck job can't block it.
+ */
+async function bullBearFor(
+  ticker: string,
+  data: OverviewData,
+  d: OverviewDeps,
+  now: Date,
+  schedule: (task: () => Promise<unknown>) => void,
+  options: OverviewOptions,
+  earlier: Promise<void>[],
+): Promise<BullBearView> {
+  const { llm } = d;
+  const due = !!llm && !!options.writeBullBear && (await bullBearDue(d.db, ticker, now));
+  if (llm && due) {
+    const before = [...earlier];
     schedule(async () => {
-      await refreshDone;
-      // Another request's refresh could still be landing a new filing, which would mean paying twice.
-      await waitForIngest(d.db, ticker);
+      await Promise.all(before);
+      for (const key of [ticker, compsLockKey(ticker), compsAnalysisLockKey(ticker), aboutLockKey(ticker), businessMetricsLockKey(ticker)]) await waitForIngest(d.db, key);
       try {
-        await generateBullBear(ticker, { name, isBank: data.company.isBank }, { db: d.db, llm, now: d.now });
+        await generateBullBear(ticker, { name: data.company.name, isBank: data.company.isBank }, { db: d.db, llm, now: d.now });
       } catch (e) {
         log.warn("bull and bear research failed", { ticker, error: e instanceof Error ? e.message : String(e) });
       }
     });
   }
-
-  const about = await readAboutSummary(d.db, ticker);
-  const metrics = await readBusinessMetrics(d.db, ticker);
-  const bullBear = await readBullBear(d.db, ticker);
-  return {
-    bullBear: bullBear ? { status: "ready", data: bullBear, refreshing: bullBearIsDue } : bullBearIsDue ? { status: "pending" } : { status: "unavailable" },
-    aboutAi: about ? { status: "ready", ...about } : aboutDue ? { status: "pending" } : { status: "unavailable" },
-    businessMetrics: metrics ? { status: "ready", data: metrics } : metricsDue ? { status: "pending" } : { status: "unavailable" },
-  };
+  const saved = await readBullBear(d.db, ticker);
+  if (saved) return { status: "ready", data: saved, refreshing: due };
+  return due ? { status: "pending" } : { status: "unavailable" };
 }
 
 async function analysisView(d: OverviewDeps, ticker: string, comps: CompsData, due: boolean): Promise<CompsAnalysisView> {
