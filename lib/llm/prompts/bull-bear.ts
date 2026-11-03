@@ -136,8 +136,25 @@ const MAX_SENTENCES = 3;
 /** A sentence ends at punctuation and a space, before a capital, digit, or quote, so "$96.2B" and "St. says" don't split. */
 const SENTENCE_BREAK = /(?<=[.!?]["”]?)\s+(?=[A-Z0-9"“$])/;
 
-/** Anything past the ceiling has been a repeat of what came before. */
-export const shortenPoint = (point: string) => point.split(SENTENCE_BREAK).slice(0, MAX_SENTENCES).join(" ");
+/** This share of a sentence's words already said earlier makes it a repeat. */
+const REPEAT_SHARE = 0.7;
+/** Keeps "$96.2" whole, but "delayed." at a sentence's end is the same word as "delayed". */
+const contentWords = (sentence: string) => (sentence.toLowerCase().match(/[a-z0-9.$]{4,}/g) ?? []).map((w) => w.replace(/\.+$/, ""));
+
+/**
+ * Removes sentences that restate an earlier one, which the model tends to add so a citation has
+ * somewhere to attach (the citation stays with the argument), then applies the sentence ceiling.
+ */
+export function shortenPoint(point: string): string {
+  const kept: string[] = [];
+  for (const sentence of point.split(SENTENCE_BREAK)) {
+    const said = new Set(kept.flatMap(contentWords));
+    const words = contentWords(sentence);
+    const repeats = words.length > 0 && words.filter((w) => said.has(w)).length / words.length >= REPEAT_SHARE;
+    if (!repeats) kept.push(sentence);
+  }
+  return kept.slice(0, MAX_SENTENCES).join(" ");
+}
 
 const NUMBER = /\d[\d,]*(?:\.\d+)?/g;
 const toNumbers = (text: string) => (text.match(NUMBER) ?? []).map((n) => Number(n.replace(/,/g, ""))).filter(Number.isFinite);

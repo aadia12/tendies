@@ -103,6 +103,20 @@ describe("reading the answer", () => {
     expect(shortenPoint('One. Two says "suspicious." Three denies it. 24/7 Wall St. says four.')).toBe('One. Two says "suspicious." Three denies it.');
   });
 
+  it("removes sentences that only restate an earlier one, as the model adds to attach a citation", () => {
+    expect(shortenPoint("In Q3, JPMorgan raised its guidance to $106.2 billion, up from $105.5 billion. That means more profit from lending. The guidance rose to $106.2 billion from $105.5 billion.")).toBe(
+      "In Q3, JPMorgan raised its guidance to $106.2 billion, up from $105.5 billion. That means more profit from lending.",
+    );
+    expect(shortenPoint("CNBC reported that JPMorgan posted a rare miss. Its CFO also said deals are being delayed, which could hurt banking revenue. JPMorgan's CFO says deals are being delayed.")).toBe(
+      "CNBC reported that JPMorgan posted a rare miss. Its CFO also said deals are being delayed, which could hurt banking revenue.",
+    );
+  });
+
+  it("keeps sentences that say something new, even if they share a few words", () => {
+    const point = "Short sellers say Nvidia funds its own customers. Nvidia denies this and says customers pay within 53 days.";
+    expect(shortenPoint(point)).toBe(point);
+  });
+
   it("reads the tag for our own data, and takes it out of what the reader sees", () => {
     const content = parseBullBear("BEAR: Few buyers :: A few buyers drive sales. [our data]", [], new Map(), FIXED_NOW);
     expect(content.bears[0]).toMatchObject({ point: "A few buyers drive sales.", fromOwnData: true, sources: [] });
@@ -255,6 +269,19 @@ describe("spending", () => {
   });
 });
 
+describe("near the monthly budget", () => {
+  it("sections say they're unavailable rather than loading forever, and nothing is scheduled", async () => {
+    const researchTransport: ResearchTransport = async () => reply();
+    const llm = createLlmClient({ db, transport: null, researchTransport, budgetMicros: usdToMicros(0.01), now: () => FIXED_NOW });
+    const tasks: (() => Promise<unknown>)[] = [];
+    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: { method: "manual", pick: async () => null }, schedule: (t) => void tasks.push(t) }, { writeBullBear: true });
+    if (o.status === "not_found" || o.status === "unsupported") throw new Error("unexpected");
+    expect(o.bullBear.status).toBe("unavailable");
+    expect(o.aboutAi.status).toBe("unavailable");
+    expect(tasks).toHaveLength(0);
+  });
+});
+
 describe("when it refreshes", () => {
   const stored = async () => {
     const { llm } = fakeLlm();
@@ -272,6 +299,14 @@ describe("when it refreshes", () => {
     await stored();
     await db.query("update ai_summaries set content_json = content_json || '{\"basis\":\"older-filing\"}'::jsonb where kind = 'long_short'");
     expect(await bullBearDue(db, "NVDA", new Date(FIXED_NOW.getTime() + DAY))).toBe(true);
+  });
+
+  it("a run that lost too many arguments gets another try after a day", async () => {
+    await stored();
+    expect(await bullBearDue(db, "NVDA", new Date(FIXED_NOW.getTime() + 2 * DAY))).toBe(false);
+    await db.query(`update ai_summaries set content_json = jsonb_set(content_json, '{bulls}', (content_json->'bulls') #- '{0}' #- '{0}') where kind = 'long_short'`);
+    expect(await bullBearDue(db, "NVDA", new Date(FIXED_NOW.getTime() + DAY / 2))).toBe(false);
+    expect(await bullBearDue(db, "NVDA", new Date(FIXED_NOW.getTime() + 2 * DAY))).toBe(true);
   });
 
   it("when the prompt changes", async () => {

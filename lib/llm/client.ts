@@ -116,6 +116,8 @@ export type ResearchTransport = (req: ResearchRequest) => Promise<ResearchReply>
 export interface LlmClient {
   generate<T>(req: LlmRequest<T>): Promise<LlmResult<T>>;
   research(req: ResearchRequest): Promise<LlmResult<ResearchAnswer>>;
+  /** Whether this month's budget has room, so a page can say "unavailable" rather than wait on a refused call. */
+  hasBudgetFor(usd: number): Promise<boolean>;
 }
 
 /** Cached prompt tokens aren't used yet, but count them at the full rate so they can't go unbilled here. */
@@ -287,6 +289,10 @@ export function createLlmClient(deps: LlmClientDeps): LlmClient {
         log.warn("call failed", { purpose: req.purpose, ticker: req.ticker, model: reply.model, stop: reply.stopReason, cost_usd: microsToUsd(cost) });
         throw e;
       }
+    },
+
+    async hasBudgetFor(usd: number): Promise<boolean> {
+      return (await llmSpendThisMonth(deps.db, now())) + usdToMicros(usd) <= deps.budgetMicros;
     },
 
     async research(req: ResearchRequest): Promise<LlmResult<ResearchAnswer>> {

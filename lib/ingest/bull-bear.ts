@@ -13,6 +13,7 @@ import {
   bullBearPrompt,
   bullBearSystem,
   parseBullBear,
+  shortenPoint,
   supportedArguments,
   type BullBearContent,
 } from "../llm/prompts/bull-bear";
@@ -29,6 +30,9 @@ const PURPOSE = "bull_bear";
  * results can't be hashed to see if anything changed. So: on new results or filings, or monthly.
  */
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const MIN_ARGUMENTS_PER_SIDE = 2;
+const INCOMPLETE_RETRY_MS = 24 * 60 * 60 * 1000;
 
 const lockKey = (ticker: string) => `ai-bull-bear:${ticker}`;
 
@@ -50,7 +54,8 @@ export async function readBullBear(q: Queryable, ticker: string): Promise<BullBe
   const row = await latestStored(q, ticker);
   if (!row) return null;
   const { coverage, bulls, bears } = row.content_json;
-  return { coverage, bulls, bears, generatedAt: row.generated_at };
+  const tidy = (list: BullBearContent["bulls"]) => list.map((a) => ({ ...a, point: shortenPoint(a.point) }));
+  return { coverage, bulls: tidy(bulls), bears: tidy(bears), generatedAt: row.generated_at };
 }
 
 /** The latest 10-K, 10-Q, or earnings release. When this changes, the debate has new material. */
@@ -69,7 +74,10 @@ export async function bullBearDue(q: Queryable, ticker: string, now: Date): Prom
   const prev = await latestStored(q, ticker);
   if (!prev || prev.prompt_version !== BULL_BEAR_PROMPT_VERSION) return true;
   if (prev.content_json.basis !== (await latestBasis(q, ticker))) return true;
-  return now.getTime() - Date.parse(prev.generated_at) > MAX_AGE_MS;
+  const age = now.getTime() - Date.parse(prev.generated_at);
+  // Checks can drop web arguments that came back without a citation. A run that lost too many gets another try.
+  const incomplete = prev.content_json.bulls.length < MIN_ARGUMENTS_PER_SIDE || prev.content_json.bears.length < MIN_ARGUMENTS_PER_SIDE;
+  return age > (incomplete ? INCOMPLETE_RETRY_MS : MAX_AGE_MS);
 }
 
 async function ownData(q: Queryable, ticker: string, company: { name: string; isBank: boolean }) {
@@ -116,7 +124,11 @@ export async function generateBullBear(ticker: string, company: { name: string; 
     const bears = supportedArguments(parsed.bears, known, now());
     if (bulls.length === 0 || bears.length === 0) throw new LlmError("invalid_output", `No usable arguments for ${ticker}`);
     const dropped = parsed.bulls.length + parsed.bears.length - bulls.length - bears.length;
-    if (dropped > 0) log.warn("dropped unsupported arguments", { ticker, dropped });
+    if (dropped > 0) {
+      const kept = new Set([...bulls, ...bears].map((a) => a.label));
+      const labels = [...parsed.bulls, ...parsed.bears].filter((a) => !kept.has(a.label)).map((a) => a.label).join("; ");
+      log.warn("dropped unsupported arguments", { ticker, dropped, labels });
+    }
 
     await insertSummary(db, {
       ticker,

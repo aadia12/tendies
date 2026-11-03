@@ -21,6 +21,10 @@ import { readOverview, type OverviewData } from "./read-overview";
 
 const log = logger("data");
 
+/** Roughly what a job reserves against the monthly budget before it runs. */
+const SHORT_TEXT_RESERVE_USD = 0.05;
+const RESEARCH_RESERVE_USD = 0.3;
+
 export type AboutAiView = { status: "ready"; description: string; generatedAt: string } | { status: "pending" } | { status: "unavailable" };
 export type BusinessMetricsView = { status: "ready"; data: BusinessMetrics } | { status: "pending" } | { status: "unavailable" };
 
@@ -137,7 +141,7 @@ async function compsFor(
   if (!hasPeerSet) return { status: "no_peer_set" };
 
   const comps = await readComps(d.db, ticker, company.name, company.isBank);
-  const analysisDue = !!d.llm && !!comps && (await compsAnalysisDue(d.db, ticker, comps, now));
+  const analysisDue = !!d.llm && !!comps && (await d.llm.hasBudgetFor(SHORT_TEXT_RESERVE_USD)) && (await compsAnalysisDue(d.db, ticker, comps, now));
 
   if (needed || analysisDue) {
     schedule(async () => {
@@ -180,8 +184,9 @@ async function aiExtrasFor(
 ): Promise<AiExtras> {
   const { llm } = d;
   const name = data.company.name;
-  const aboutDue = !!llm && (await aboutSummaryDue(d.db, ticker, now));
-  const metricsDue = !!llm && (await businessMetricsDue(d.db, ticker, now));
+  const canSpend = !!llm && (await llm.hasBudgetFor(SHORT_TEXT_RESERVE_USD));
+  const aboutDue = canSpend && (await aboutSummaryDue(d.db, ticker, now));
+  const metricsDue = canSpend && (await businessMetricsDue(d.db, ticker, now));
 
   if (llm && (aboutDue || metricsDue)) {
     schedule(async () => {
@@ -223,7 +228,7 @@ async function bullBearFor(
   earlier: Promise<void>[],
 ): Promise<BullBearView> {
   const { llm } = d;
-  const due = !!llm && !!options.writeBullBear && (await bullBearDue(d.db, ticker, now));
+  const due = !!llm && !!options.writeBullBear && (await llm.hasBudgetFor(RESEARCH_RESERVE_USD)) && (await bullBearDue(d.db, ticker, now));
   if (llm && due) {
     const before = [...earlier];
     schedule(async () => {
