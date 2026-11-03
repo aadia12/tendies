@@ -30,7 +30,7 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
 - The UI should be clean and minimal: lots of whitespace, a restrained neutral palette with one accent color, and clear type hierarchy. Use thin 1px borders instead of shadows.
 - Every data card shows an "as of" date.
 - Every AI output and every export ends with this disclaimer: "For research purposes only. Not investment advice."
-- Write long/short points as arguments investors make ("Bulls argue…", "Bears point to…"), never as recommendations.
+- Long/short points go under "Bull (long) arguments" and "Bear (short) arguments" headers, as bullets with a short bold intro. They're arguments investors make, never recommendations, and any claim that isn't established fact names who makes it.
 
 ## Architecture rules
 
@@ -51,7 +51,7 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
   - Fetch the full date range for a ticker in one call, store it, and afterwards only fetch new days.
   - In dev and tests, read from fixtures in `fixtures/marketstack/`. Only call the live API when `MARKETSTACK_LIVE=true`.
   - Log every live call with a running monthly request count, and refuse any call that would take it past 90.
-- **v1 has no paid news feed.** Chart markers come from EDGAR events: 8-K items, earnings releases (8-K Item 2.02 / Exhibit 99.1), 10-K/10-Q filings, and Form 4.
+- **v1 has no paid news feed.** Chart markers come from EDGAR events: 8-K items, earnings releases (8-K Item 2.02 / Exhibit 99.1), 10-K/10-Q filings, and Form 4. The bull and bear arguments use Claude's web search, with each source linked and dated.
 
 ## Secrets
 

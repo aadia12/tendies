@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BullBearCard } from "@/components/research/bull-bear-card";
 import { AboutCompany } from "@/components/research/cards";
 import { CompsCard } from "@/components/research/comps-card";
 import { KeyMetrics } from "@/components/research/key-metrics";
@@ -8,8 +9,9 @@ import { Card } from "@/components/ui/card";
 import { formatDate } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
-// A never-seen ticker is ingested synchronously on first view.
-export const maxDuration = 60;
+// A never-seen ticker is ingested synchronously on first view, and the background web research
+// behind the bull and bear section runs within this budget too.
+export const maxDuration = 300;
 
 type Props = { params: Promise<{ ticker: string }> };
 
@@ -21,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function OverviewPage({ params }: Props) {
   const ticker = parseTicker((await params).ticker);
   return (
-    <ResearchShell ticker={ticker} tab="overview">
+    <ResearchShell ticker={ticker} tab="overview" writeBullBear>
       {(o) => (
         <>
           <Card title="Price and filings" asOf={o.asOf.prices ? `${formatDate(o.asOf.prices)} close` : null}>
@@ -38,6 +40,8 @@ export default async function OverviewPage({ params }: Props) {
           </div>
 
           <CompsCard comps={o.comps} footer={`/stock/${ticker}/comps`} />
+
+          <BullBearCard view={o.bullBear} />
         </>
       )}
     </ResearchShell>

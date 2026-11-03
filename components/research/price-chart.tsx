@@ -53,8 +53,14 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<{ date: string; value: number } | null>(null);
 
-  const points = useMemo(() => toLinePoints(bars), [bars]);
-  const barDates = useMemo(() => bars.map((b) => b.date), [bars]);
+  // The page re-renders every few seconds while AI text loads, with a new but identical array each
+  // time. Keying on the content keeps the chart from being rebuilt and flickering as people read.
+  const lastBar = bars.at(-1);
+  const barsKey = `${bars.length}:${bars[0]?.date}:${lastBar?.date}:${lastBar?.close}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const points = useMemo(() => toLinePoints(bars), [barsKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const barDates = useMemo(() => bars.map((b) => b.date), [barsKey]);
   const groups = useMemo(() => groupEventsByBar(events, barDates, types), [events, barDates, types]);
   const last = points.at(-1);
 

@@ -19,7 +19,7 @@ import { failedRecently, insertSummary } from "./summaries";
 const PURPOSE = "business_metrics";
 const PERIODIC = [...ANNUAL_FORMS, ...QUARTERLY_FORMS];
 
-const lockKey = (ticker: string) => `ai-metrics:${ticker}`;
+export const businessMetricsLockKey = (ticker: string) => `ai-metrics:${ticker}`;
 
 export interface BusinessMetrics {
   metrics: BusinessMetric[];
@@ -76,7 +76,7 @@ export async function generateBusinessMetrics(
   const { db } = deps;
   if (!(await businessMetricsDue(db, ticker, now()))) return "skipped";
   const report = await latestReport(db, ticker);
-  if (!report || !(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
+  if (!report || !(await claimIngest(db, businessMetricsLockKey(ticker), now()))) return "skipped";
   try {
     const source = await loadEventText(db, { accessionNo: report.accession_no, form: report.form, primaryDocument: report.primary_document, cik: report.cik }, deps.edgar);
     let metrics: BusinessMetric[] = [];
@@ -102,10 +102,10 @@ export async function generateBusinessMetrics(
         expiresAt: null,
       });
     }
-    await releaseIngest(db, lockKey(ticker), now(), { status: "ok" });
+    await releaseIngest(db, businessMetricsLockKey(ticker), now(), { status: "ok" });
     return "generated";
   } catch (e) {
-    await releaseIngest(db, lockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
+    await releaseIngest(db, businessMetricsLockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
     throw e;
   }
 }

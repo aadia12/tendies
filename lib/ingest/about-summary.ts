@@ -8,7 +8,7 @@ import { failedRecently, insertSummary } from "./summaries";
 
 const PURPOSE = "business_model";
 
-const lockKey = (ticker: string) => `ai-about:${ticker}`;
+export const aboutLockKey = (ticker: string) => `ai-about:${ticker}`;
 
 interface AboutSource {
   form: string;
@@ -23,7 +23,7 @@ const sig = (v: number) => Number(v.toPrecision(3));
  * The latest full year and quarter, each against a year earlier. Worked out here rather than left
  * to the model, so a stated revenue change is always right.
  */
-async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeriod[]> {
+export async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeriod[]> {
   const rows = await q.query<{ period_type: string; fiscal_year: number; fiscal_period: string; value: number }>(
     `select period_type, fiscal_year, fiscal_period, value from financial_facts
      where ticker = $1 and metric = 'revenue' and period_type in ('annual', 'quarter') order by period_end desc`,
@@ -82,7 +82,7 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
   const { db } = deps;
   if (!(await aboutSummaryDue(db, ticker, now()))) return "skipped";
   const source = await aboutSource(db, ticker);
-  if (!source || !(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
+  if (!source || !(await claimIngest(db, aboutLockKey(ticker), now()))) return "skipped";
   try {
     const result = await deps.llm.generate({
       purpose: PURPOSE,
@@ -96,10 +96,10 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
       inputHash: hashLlmInput(source),
     });
     await insertSummary(db, { ticker, kind: "business_model", result, content: result.data, generatedAt: now(), expiresAt: null });
-    await releaseIngest(db, lockKey(ticker), now(), { status: "ok" });
+    await releaseIngest(db, aboutLockKey(ticker), now(), { status: "ok" });
     return "generated";
   } catch (e) {
-    await releaseIngest(db, lockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
+    await releaseIngest(db, aboutLockKey(ticker), now(), { status: "error", error: e instanceof Error ? e.message : String(e) }).catch(() => undefined);
     throw e;
   }
 }

@@ -7,7 +7,19 @@ import type { Db } from "../db/client";
 import { getEnv } from "../env";
 import { logger } from "../log";
 import { llmSpendThisMonth, microsToUsd, reserveLlmCall, settleLlmCall, usdToMicros } from "./budget";
-import { costMicros, estimateInputTokens, FALLBACK_BETA, LLM_MAX_RETRIES, LLM_TIERS, LLM_TIMEOUT_MS, type LlmTier } from "./config";
+import {
+  costMicros,
+  estimateInputTokens,
+  FALLBACK_BETA,
+  LLM_MAX_RETRIES,
+  LLM_RESEARCH_MAX_TURNS,
+  LLM_RESEARCH_TIMEOUT_MS,
+  LLM_TIERS,
+  LLM_TIMEOUT_MS,
+  WEB_SEARCH_MICROS,
+  WEB_SEARCH_RESULT_TOKENS,
+  type LlmTier,
+} from "./config";
 import { LlmError } from "./errors";
 
 const log = logger("llm");
@@ -60,8 +72,52 @@ export interface LlmReply {
 /** The one seam that reaches the network, so tests can never spend credits. */
 export type LlmTransport = (req: LlmRequest<unknown>) => Promise<LlmReply>;
 
+/**
+ * A question answered with web search. Plain text rather than a schema, because the API can't
+ * combine structured output with the citations search results come with.
+ */
+export interface ResearchRequest {
+  purpose: string;
+  ticker?: string | null;
+  tier: LlmTier;
+  system: string;
+  prompt: string;
+  /** Hard ceiling on output (thinking included). */
+  maxTokens: number;
+  maxSearches: number;
+  blockedDomains: readonly string[];
+  promptVersion: string;
+  inputHash: string;
+}
+
+export interface ResearchAnswer {
+  text: string;
+  /** Character ranges of `text` and the source each one cites. */
+  citations: { start: number; end: number; url: string; title: string }[];
+  /** How old each result page was, as the search reported it. */
+  pageAges: Map<string, string | null>;
+}
+
+export interface ResearchAttempt extends LlmAttempt {
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+}
+
+export interface ResearchReply extends ResearchAnswer {
+  stopReason: string | null;
+  refusalCategory: string | null;
+  model: string;
+  attempts: ResearchAttempt[];
+  searches: number;
+}
+
+export type ResearchTransport = (req: ResearchRequest) => Promise<ResearchReply>;
+
 export interface LlmClient {
   generate<T>(req: LlmRequest<T>): Promise<LlmResult<T>>;
+  research(req: ResearchRequest): Promise<LlmResult<ResearchAnswer>>;
+  /** Whether this month's budget has room, so a page can say "unavailable" rather than wait on a refused call. */
+  hasBudgetFor(usd: number): Promise<boolean>;
 }
 
 /** Cached prompt tokens aren't used yet, but count them at the full rate so they can't go unbilled here. */
@@ -96,6 +152,74 @@ export function anthropicTransport(apiKey: string): LlmTransport {
   };
 }
 
+type ResearchBlock = {
+  type: string;
+  text?: string;
+  citations?: { type?: string; url?: string; title?: string | null }[] | null;
+  content?: unknown;
+};
+
+/** Joins an answer's text blocks, keeping each block's citations against its place in the text. */
+export function joinResearchBlocks(blocks: ResearchBlock[]): ResearchAnswer {
+  const answer: ResearchAnswer = { text: "", citations: [], pageAges: new Map() };
+  for (const block of blocks) {
+    if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+      for (const r of block.content as { url?: string; page_age?: string | null }[]) if (r.url) answer.pageAges.set(r.url, r.page_age ?? null);
+    }
+    if (block.type !== "text" || !block.text) continue;
+    const start = answer.text.length;
+    answer.text += block.text;
+    for (const c of block.citations ?? []) if (c.url) answer.citations.push({ start, end: answer.text.length, url: c.url, title: c.title ?? c.url });
+  }
+  return answer;
+}
+
+export function anthropicResearchTransport(apiKey: string): ResearchTransport {
+  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: LLM_RESEARCH_TIMEOUT_MS });
+  return async (req) => {
+    const tier = LLM_TIERS[req.tier];
+    const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [{ role: "user", content: req.prompt }];
+    const blocks: ResearchBlock[] = [];
+    const attempts: ResearchAttempt[] = [];
+    let searches = 0;
+    let res: Anthropic.Beta.Messages.BetaMessage | undefined;
+    for (let turn = 0; turn < LLM_RESEARCH_MAX_TURNS; turn++) {
+      res = await client.beta.messages.create({
+        model: tier.model,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages,
+        output_config: { effort: tier.effort },
+        // Each search step resends everything before it, so caching pays for itself.
+        cache_control: { type: "ephemeral" },
+        tools: [
+          // "direct": from inside generated code, a batch of searches can use up the whole limit at once.
+          { type: "web_search_20260318", name: "web_search", allowed_callers: ["direct"], max_uses: req.maxSearches, blocked_domains: [...req.blockedDomains] },
+        ],
+      });
+      blocks.push(...(res.content as ResearchBlock[]));
+      searches += res.usage.server_tool_use?.web_search_requests ?? 0;
+      attempts.push({
+        model: res.model,
+        inputTokens: res.usage.input_tokens,
+        outputTokens: res.usage.output_tokens,
+        cacheWriteTokens: res.usage.cache_creation_input_tokens ?? 0,
+        cacheReadTokens: res.usage.cache_read_input_tokens ?? 0,
+      });
+      if (res.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: res.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
+    }
+    return {
+      ...joinResearchBlocks(blocks),
+      stopReason: res?.stop_reason ?? null,
+      refusalCategory: res?.stop_details?.category ?? null,
+      model: res?.model ?? tier.model,
+      attempts,
+      searches,
+    };
+  };
+}
+
 function parseReply<T>(req: LlmRequest<T>, reply: LlmReply): T {
   if (reply.stopReason === "refusal") throw new LlmError("refused", `Model declined (${reply.refusalCategory ?? "no category"}) for ${req.purpose}`);
   if (reply.stopReason === "max_tokens") throw new LlmError("truncated", `Output hit max_tokens=${req.maxTokens} for ${req.purpose}`);
@@ -117,6 +241,8 @@ export interface LlmClientDeps {
   db: Db;
   /** Null means live calls are off: generate() refuses before writing or sending anything. */
   transport: LlmTransport | null;
+  /** Null means web research is off, as with `transport`. */
+  researchTransport?: ResearchTransport | null;
   budgetMicros: number;
   now?: () => Date;
 }
@@ -164,6 +290,60 @@ export function createLlmClient(deps: LlmClientDeps): LlmClient {
         throw e;
       }
     },
+
+    async hasBudgetFor(usd: number): Promise<boolean> {
+      return (await llmSpendThisMonth(deps.db, now())) + usdToMicros(usd) <= deps.budgetMicros;
+    },
+
+    async research(req: ResearchRequest): Promise<LlmResult<ResearchAnswer>> {
+      if (!deps.researchTransport) throw new LlmError("disabled", "LLM_LIVE is not true (or ANTHROPIC_API_KEY is unset); refusing to call the API");
+      const model = LLM_TIERS[req.tier].model;
+      // Worst case: everything sent again at each search step, with no cache hits counted.
+      const promptTokens = estimateInputTokens(req.system + req.prompt) * (req.maxSearches + 1);
+      const estimateMicros = costMicros(model, promptTokens + WEB_SEARCH_RESULT_TOKENS * req.maxSearches, req.maxTokens) + req.maxSearches * WEB_SEARCH_MICROS;
+      const id = await reserveLlmCall(deps.db, {
+        purpose: req.purpose,
+        ticker: req.ticker ?? null,
+        model,
+        promptVersion: req.promptVersion,
+        inputHash: req.inputHash,
+        estimateMicros,
+        budgetMicros: deps.budgetMicros,
+        now: now(),
+      });
+
+      let reply: ResearchReply;
+      try {
+        reply = await deps.researchTransport(req);
+      } catch (e) {
+        await settleLlmCall(deps.db, id, { status: "error", costMicros: wasRejected(e) ? 0 : null });
+        throw e;
+      }
+
+      const tokens = reply.attempts.reduce((sum, a) => sum + costMicros(a.model, a.inputTokens, a.outputTokens, { write: a.cacheWriteTokens, read: a.cacheReadTokens }), 0);
+      const cost = tokens + reply.searches * WEB_SEARCH_MICROS;
+      const inputTokens = reply.attempts.reduce((sum, a) => sum + a.inputTokens + a.cacheWriteTokens + a.cacheReadTokens, 0);
+      const outputTokens = reply.attempts.reduce((sum, a) => sum + a.outputTokens, 0);
+      const usage = { costMicros: cost, model: reply.model, inputTokens, outputTokens };
+      const stop = reply.stopReason;
+      if (stop === "refusal" || stop === "max_tokens" || stop === "pause_turn") {
+        await settleLlmCall(deps.db, id, { status: stop === "refusal" ? "refused" : "error", ...usage });
+        log.warn("research failed", { purpose: req.purpose, ticker: req.ticker, stop, cost_usd: microsToUsd(cost) });
+        if (stop === "refusal") throw new LlmError("refused", `Model declined (${reply.refusalCategory ?? "no category"}) for ${req.purpose}`);
+        throw new LlmError("truncated", `Research stopped early (${stop}) for ${req.purpose}`);
+      }
+      await settleLlmCall(deps.db, id, { status: "ok", ...usage });
+      log.info("research", { purpose: req.purpose, ticker: req.ticker, model: reply.model, inputTokens, outputTokens, searches: reply.searches, cost_usd: microsToUsd(cost) });
+      return {
+        data: { text: reply.text, citations: reply.citations, pageAges: reply.pageAges },
+        model: reply.model,
+        promptVersion: req.promptVersion,
+        inputHash: req.inputHash,
+        inputTokens,
+        outputTokens,
+        costMicros: cost,
+      };
+    },
   };
 }
 
@@ -178,6 +358,7 @@ export function getLlmClient(db: Db): LlmClient {
   return createLlmClient({
     db,
     transport: isLlmLive() ? anthropicTransport(env.ANTHROPIC_API_KEY!) : null,
+    researchTransport: isLlmLive() ? anthropicResearchTransport(env.ANTHROPIC_API_KEY!) : null,
     budgetMicros: usdToMicros(env.LLM_MONTHLY_BUDGET_USD),
   });
 }
