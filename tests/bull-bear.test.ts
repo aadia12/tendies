@@ -17,11 +17,11 @@ const ANSWER = `Here is what I found.
 
 COVERAGE: good
 BULL: Sold-out capacity :: Analysts see demand ahead of supply into 2028.
-BULL: Strong margins :: Its gross margin leads the group.
-BULL: New chips :: Morgan Stanley expects new chips to lift sales.
-BEAR: Customer concentration :: A few large buyers drive most sales.
-BEAR: China limits :: Short seller Culper claims China exposure is understated.
-BEAR: Rising rivals :: AMD and Broadcom are gaining ground.`;
+BULL: Strong margins :: Its gross margin leads the group. [our data]
+BULL: New chips :: Its filing describes new chips launching soon. [our data]
+BEAR: Customer concentration :: A few large buyers drive most sales. [our data]
+BEAR: China limits :: Its filing says export rules limit China sales. [our data]
+BEAR: Rising rivals :: The filing names AMD and Broadcom as rivals. [our data]`;
 
 const URL_A = "https://www.reuters.com/a";
 
@@ -73,15 +73,21 @@ describe("reading the answer", () => {
     expect(content.bulls.map((b) => b.label)).toEqual(["Sold-out capacity", "Strong margins", "New chips"]);
     expect(content.bears[1]).toEqual({
       label: "China limits",
-      point: "Short seller Culper claims China exposure is understated.",
+      point: "Its filing says export rules limit China sales.",
       sources: [{ url: URL_A, title: "T", publishedOn: "2026-10-21" }],
+      fromOwnData: true,
     });
     expect(content.bulls[0]!.sources).toEqual([]);
   });
 
   it("cleans up stray bold marks and a trailing colon on the intro", () => {
     const content = parseBullBear("BULL: **Big lead:** :: It **leads** the group.", [], new Map(), FIXED_NOW);
-    expect(content.bulls[0]).toMatchObject({ label: "Big lead", point: "It leads the group." });
+    expect(content.bulls[0]).toMatchObject({ label: "Big lead", point: "It leads the group.", fromOwnData: false });
+  });
+
+  it("reads the tag for our own data, and takes it out of what the reader sees", () => {
+    const content = parseBullBear("BEAR: Few buyers :: A few buyers drive sales. [our data]", [], new Map(), FIXED_NOW);
+    expect(content.bears[0]).toMatchObject({ point: "A few buyers drive sales.", fromOwnData: true, sources: [] });
   });
 
   it("assumes thin coverage unless told otherwise, and ignores lines that aren't arguments", () => {
@@ -118,14 +124,24 @@ describe("reading the answer", () => {
 describe("what gets kept", () => {
   const now = new Date("2026-11-02T12:00:00Z");
   const web = (publishedOn: string | null) => [{ url: URL_A, title: "T", publishedOn }];
-  const arg = (point: string, sources: BullBearArgument["sources"] = []): BullBearArgument => ({ label: "L", point, sources });
-  const own = '{"revenue_usd_billions":215.9,"change":65,"operating_margin_pct":65.2} one customer was 22% of revenue in 2026';
+  const arg = (point: string, sources: BullBearArgument["sources"] = [], fromOwnData = true): BullBearArgument => ({ label: "L", point, sources, fromOwnData });
+  const own = { figures: '{"revenue_usd_billions":215.9,"change":65,"operating_margin_pct":65.2}', filings: "one customer was 22% of revenue in 2026" };
 
   it("a figure from the web needs a source; a figure from our own data doesn't", () => {
     expect(supportedArguments([arg("Revenue was $215.9 billion, up 65%.")], own, now)).toHaveLength(1);
     expect(supportedArguments([arg("About 22% came from one customer in fiscal 2026.")], own, now)).toHaveLength(1);
     expect(supportedArguments([arg("Starlink earned $4.4 billion.")], own, now)).toHaveLength(0);
     expect(supportedArguments([arg("Starlink earned $4.4 billion.", web("2026-10-30"))], own, now)).toHaveLength(1);
+  });
+
+  it("an uncited argument not marked as ours is dropped, even with no figures, so a web claim can't pass as ours", () => {
+    expect(supportedArguments([arg("Michael Burry alleges demand is inflated.", [], false)], own, now)).toHaveLength(0);
+    expect(supportedArguments([arg("Michael Burry alleges demand is inflated.", web("2026-10-30"), false)], own, now)).toHaveLength(1);
+  });
+
+  it("filings must match exactly, because they hold so many numbers that rounding room would pass nearly anything", () => {
+    expect(supportedArguments([arg("About 22% came from one customer.")], own, now)).toHaveLength(1);
+    expect(supportedArguments([arg("About 22.1% came from one customer.")], own, now)).toHaveLength(0);
   });
 
   it("allows for ordinary rounding, but not a different number", () => {

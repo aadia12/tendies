@@ -111,7 +111,7 @@ export async function generateBullBear(ticker: string, company: { name: string; 
     });
 
     const parsed = parseBullBear(reply.data.text, reply.data.citations, reply.data.pageAges, now());
-    const known = `${JSON.stringify(facts)} ${risk} ${mdna}`;
+    const known = { figures: JSON.stringify(facts), filings: `${risk} ${mdna}` };
     const bulls = supportedArguments(parsed.bulls, known, now());
     const bears = supportedArguments(parsed.bears, known, now());
     if (bulls.length === 0 || bears.length === 0) throw new LlmError("invalid_output", `No usable arguments for ${ticker}`);
