@@ -23,7 +23,7 @@ const sig = (v: number) => Number(v.toPrecision(3));
  * The latest full year and quarter, each against a year earlier. Worked out here rather than left
  * to the model, so a stated revenue change is always right.
  */
-async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeriod[]> {
+export async function revenueFigures(q: Queryable, ticker: string): Promise<RevenuePeriod[]> {
   const rows = await q.query<{ period_type: string; fiscal_year: number; fiscal_period: string; value: number }>(
     `select period_type, fiscal_year, fiscal_period, value from financial_facts
      where ticker = $1 and metric = 'revenue' and period_type in ('annual', 'quarter') order by period_end desc`,

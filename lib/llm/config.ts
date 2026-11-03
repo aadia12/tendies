@@ -17,6 +17,10 @@ export const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 /** Requests are not free to retry, so the SDK gets one retry rather than its default two. */
 export const LLM_MAX_RETRIES = 1;
 export const LLM_TIMEOUT_MS = 120_000;
+/** A web research turn can take minutes. It's never retried automatically: searches already ran are billed. */
+export const LLM_RESEARCH_TIMEOUT_MS = 270_000;
+/** The API may pause a long search turn; this many continuations before giving up. */
+export const LLM_RESEARCH_MAX_TURNS = 3;
 
 interface Price {
   /** Micro-dollars per token, which equals dollars per million tokens. */
@@ -35,10 +39,18 @@ const PRICES: Record<string, Price> = {
 /** A model missing from the table (e.g. a server-side fallback) is priced high, never at zero. */
 const UNKNOWN_MODEL_PRICE: Price = { input: 5, output: 25 };
 
-export function costMicros(model: string, inputTokens: number, outputTokens: number): number {
+const CACHE_WRITE_MULTIPLIER = 1.25;
+const CACHE_READ_MULTIPLIER = 0.1;
+/** $10 per 1,000 searches, on top of tokens. */
+export const WEB_SEARCH_MICROS = 10_000;
+/** Roughly what one search adds to a prompt, from measured runs. Used only to reserve budget. */
+export const WEB_SEARCH_RESULT_TOKENS = 15_000;
+
+export function costMicros(model: string, inputTokens: number, outputTokens: number, cache?: { write: number; read: number }): number {
   const price = PRICES[model] ?? UNKNOWN_MODEL_PRICE;
   const rates = price.long && inputTokens > price.long.threshold ? price.long : price;
-  return Math.ceil(inputTokens * rates.input + outputTokens * rates.output);
+  const cached = cache ? cache.write * rates.input * CACHE_WRITE_MULTIPLIER + cache.read * rates.input * CACHE_READ_MULTIPLIER : 0;
+  return Math.ceil(inputTokens * rates.input + outputTokens * rates.output + cached);
 }
 
 /** Deliberately pessimistic: English prose averages closer to 4 characters per token. */

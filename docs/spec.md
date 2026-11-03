@@ -50,7 +50,8 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | News markers on chart | EDGAR events + company IR press releases | $0 | Licensed news feed with display rights |
 | Analyst estimates | Not in v1 | — | Vendor consensus data |
 | Bank comps (e.g. JPM) | P/E, P/B, ROE instead of EV multiples. "Revenue" falls back to total net revenue | $0 | — |
-| Business model, long/short text | 10-K Items 1, 1A, 7 + latest 10-Q, fed to the LLM. Recent IPOs with no 10-K use the S-1 (Business, Risk Factors, MD&A) | LLM cost only | Add news context once licensed |
+| Business model text | 10-K Items 1 and 7, fed to the LLM. Recent IPOs with no 10-K use the S-1 | LLM cost only | — |
+| Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Claude's web search (3 searches), each source linked and dated | About $0.15 per ticker | Licensed news and transcripts |
 
 ## Research page tabs
 
@@ -62,6 +63,7 @@ The product is for retail investors, so every page stays simple and free of jarg
 | Financials | Every stored metric by quarter or year. Clicking a metric charts it |
 | Comps | The comps table, where readers can add and remove tickers. Their picks live in the URL and never change the stored comp set. New tickers get a light ingest and one metered latest-price call if due |
 | Earnings | Past earnings and the estimated next report |
+| Bull & Bear | 3 bull (long) and 3 bear (short) arguments, each with a short bold intro and linked, dated sources |
 | Filings | Latest filings, filterable by type |
 
 ## What SEC EDGAR can and can't cover
@@ -151,7 +153,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
 | AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
-| AI: long/short arguments | Weekly, only if `input_hash` changed | New 10-K, 10-Q, or earnings | 7 days |
+| AI: bull and bear arguments | Only when the Bull & Bear tab is opened. Web results can't be hashed, and each run costs about $0.15, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
 | AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
 | AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |
 
@@ -195,7 +197,7 @@ One analysis = unlocking one ticker for one user, and an unlock is permanent. Th
 - [ ] **Free-tier unlocks after data refreshes.** Recommended: free users keep seeing refreshed data on their 5 tickers. The shared cache makes that nearly free, and it keeps them coming back.
 - [ ] **XBRL tag mapping.** Budget a few days to build `metric_map` for about 30 core metrics, and test it on 50 diverse tickers. Inconsistent tags are where free fundamentals cost you time instead of money.
 - [x] **v1 scope: U.S. domestic filers** (10-K/10-Q), including recent IPOs that only have an S-1 and a few 10-Qs. Out of scope until v2: foreign filers and ADRs (20-F, 6-K, IFRS, ADS ratios; CDLR is the planned test case), ETFs, and funds. Searching an out-of-scope ticker shows a "not supported yet" message and costs no credit.
-- [ ] **Compliance wording.** Frame long/short points as "arguments bulls/bears make," add a not-investment-advice disclaimer to every report and export, and have a lawyer review it before launch.
+- [ ] **Compliance wording.** Frame long/short points as arguments investors make, add a not-investment-advice disclaimer to every report and export, and have a lawyer review it before launch. Include AI-gathered web claims in that review: citation display, and allegations by short sellers about named companies.
 - [ ] **News gap.** Filing-driven events cover earnings and material announcements but not media coverage or analyst moves. Revisit a licensed news feed once subscription revenue covers it.
 - [ ] **LLM cost per cold start.** Measure the actual cost of the 3–4 calls on a few tickers, and confirm it stays well under $0.25, your subscription revenue per analysis.
 

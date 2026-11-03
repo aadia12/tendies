@@ -5,6 +5,7 @@ import { getDb } from "../db";
 import { getEnv } from "../env";
 import { buildComps } from "../ingest/comps";
 import { aboutSummaryDue, generateAboutSummary, readAboutSummary } from "../ingest/about-summary";
+import { bullBearDue, generateBullBear, readBullBear, type BullBear } from "../ingest/bull-bear";
 import { businessMetricsDue, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
 import { compsAnalysisDue, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
@@ -23,9 +24,17 @@ const log = logger("data");
 export type AboutAiView = { status: "ready"; description: string; generatedAt: string } | { status: "pending" } | { status: "unavailable" };
 export type BusinessMetricsView = { status: "ready"; data: BusinessMetrics } | { status: "pending" } | { status: "unavailable" };
 
+export type BullBearView = { status: "ready"; data: BullBear; refreshing: boolean } | { status: "pending" } | { status: "unavailable" };
+
 interface AiExtras {
   aboutAi: AboutAiView;
   businessMetrics: BusinessMetricsView;
+  bullBear: BullBearView;
+}
+
+export interface OverviewOptions {
+  /** Web research is the most expensive AI text, so only the tab that shows it asks for it. */
+  writeBullBear?: boolean;
 }
 
 export type TickerOverview =
@@ -49,7 +58,7 @@ export interface OverviewDeps extends IngestDeps {
  * - Otherwise: pure database read, no provider calls.
  * Comps always build in the background; the card shows "building" until they land.
  */
-export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps): Promise<TickerOverview> {
+export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, options: OverviewOptions = {}): Promise<TickerOverview> {
   const d = deps ?? (await defaultOverviewDeps());
   const ticker = rawTicker.trim().toUpperCase();
   const now = d.now ?? (() => new Date());
@@ -65,7 +74,7 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
     data = await readOverview(d.db, ticker);
     if (!data) throw new Error(`Ingest of ${ticker} finished but no data was stored`);
     const comps = await compsFor(ticker, data, d, now(), schedule);
-    const extras = await aiExtrasFor(ticker, data, d, now(), schedule);
+    const extras = await aiExtrasFor(ticker, data, d, now(), schedule, options);
     return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, ...extras, ...data };
   }
 
@@ -86,7 +95,7 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps):
     });
   }
   const comps = await compsFor(ticker, data, d, now(), schedule, refreshDone);
-  const extras = await aiExtrasFor(ticker, data, d, now(), schedule, refreshDone);
+  const extras = await aiExtrasFor(ticker, data, d, now(), schedule, options, refreshDone);
   return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, ...extras, ...data };
 }
 
@@ -151,6 +160,7 @@ async function aiExtrasFor(
   d: OverviewDeps,
   now: Date,
   schedule: (task: () => Promise<unknown>) => void,
+  options: OverviewOptions,
   refreshDone: Promise<void> = Promise.resolve(),
 ): Promise<AiExtras> {
   const { llm } = d;
@@ -175,9 +185,25 @@ async function aiExtrasFor(
     });
   }
 
+  const bullBearIsDue = !!llm && !!options.writeBullBear && (await bullBearDue(d.db, ticker, now));
+  if (llm && bullBearIsDue) {
+    schedule(async () => {
+      await refreshDone;
+      // Another request's refresh could still be landing a new filing, which would mean paying twice.
+      await waitForIngest(d.db, ticker);
+      try {
+        await generateBullBear(ticker, { name, isBank: data.company.isBank }, { db: d.db, llm, now: d.now });
+      } catch (e) {
+        log.warn("bull and bear research failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
+
   const about = await readAboutSummary(d.db, ticker);
   const metrics = await readBusinessMetrics(d.db, ticker);
+  const bullBear = await readBullBear(d.db, ticker);
   return {
+    bullBear: bullBear ? { status: "ready", data: bullBear, refreshing: bullBearIsDue } : bullBearIsDue ? { status: "pending" } : { status: "unavailable" },
     aboutAi: about ? { status: "ready", ...about } : aboutDue ? { status: "pending" } : { status: "unavailable" },
     businessMetrics: metrics ? { status: "ready", data: metrics } : metricsDue ? { status: "pending" } : { status: "unavailable" },
   };

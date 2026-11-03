@@ -6,14 +6,17 @@ import { RefreshUntilReady } from "@/components/research/refresh-until-ready";
 import { getTickerOverview, type TickerOverview } from "@/lib/data/get-ticker-overview";
 
 const TICKER_RE = /^[A-Za-z.\-]{1,10}$/;
+/** Web research can take a few minutes. */
+const RESEARCH_WAIT_MS = 300_000;
 
 export type ResearchOverview = Extract<TickerOverview, { status: "fresh" | "stale-refreshing" | "ingested" }>;
-export type ResearchTab = "overview" | "financials" | "comps" | "earnings" | "filings";
+export type ResearchTab = "overview" | "financials" | "comps" | "bull-bear" | "earnings" | "filings";
 
 const TABS: { id: ResearchTab; label: string; path: string }[] = [
   { id: "overview", label: "Overview", path: "" },
   { id: "financials", label: "Financials", path: "/financials" },
   { id: "comps", label: "Comps", path: "/comps" },
+  { id: "bull-bear", label: "Bull & Bear", path: "/bull-bear" },
   { id: "earnings", label: "Earnings", path: "/earnings" },
   { id: "filings", label: "Filings", path: "/filings" },
 ];
@@ -34,8 +37,8 @@ function hasPendingWork(o: ResearchOverview): boolean {
  * What every tab shares: the company header and tab bar, or the "not supported" message. This
  * isn't a layout, because a layout would block the loading screen during a first-time ingest.
  */
-export async function ResearchShell({ ticker, tab, children }: { ticker: string; tab: ResearchTab; children: (o: ResearchOverview) => ReactNode }) {
-  const o = await getTickerOverview(ticker);
+export async function ResearchShell({ ticker, tab, writeBullBear = false, children }: { ticker: string; tab: ResearchTab; writeBullBear?: boolean; children: (o: ResearchOverview) => ReactNode }) {
+  const o = await getTickerOverview(ticker, undefined, { writeBullBear });
 
   if (o.status === "not_found" || o.status === "unsupported") {
     return (
@@ -85,7 +88,7 @@ export async function ResearchShell({ ticker, tab, children }: { ticker: string;
           ))}
         </div>
       )}
-      {hasPendingWork(o) && <RefreshUntilReady />}
+      {(hasPendingWork(o) || o.bullBear.status === "pending" || (o.bullBear.status === "ready" && o.bullBear.refreshing)) && <RefreshUntilReady maxMs={writeBullBear ? RESEARCH_WAIT_MS : undefined} />}
     </main>
   );
 }
