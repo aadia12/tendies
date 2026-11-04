@@ -30,15 +30,15 @@ export function parseTicker(raw: string): string {
 /** Background AI or comps work is running, so the page should re-render until it lands. */
 function hasPendingWork(o: ResearchOverview): boolean {
   const comps = o.comps.status === "building" || (o.comps.status === "ready" && o.comps.analysis.status === "pending");
-  return comps || o.aboutAi.status === "pending" || o.businessMetrics.status === "pending";
+  return comps || o.aboutAi.status === "pending" || o.businessMetrics.status === "pending" || o.priceMovesPending || o.marketPricesLoading;
 }
 
 /**
  * What every tab shares: the company header and tab bar, or the "not supported" message. This
  * isn't a layout, because a layout would block the loading screen during a first-time ingest.
  */
-export async function ResearchShell({ ticker, tab, writeBullBear = false, children }: { ticker: string; tab: ResearchTab; writeBullBear?: boolean; children: (o: ResearchOverview) => ReactNode }) {
-  const o = await getTickerOverview(ticker, undefined, { writeBullBear });
+export async function ResearchShell({ ticker, tab, writeBullBear = false, writePriceMoves = false, children }: { ticker: string; tab: ResearchTab; writeBullBear?: boolean; writePriceMoves?: boolean; children: (o: ResearchOverview) => ReactNode }) {
+  const o = await getTickerOverview(ticker, undefined, { writeBullBear, writePriceMoves, refreshMarketPrices: writePriceMoves });
 
   if (o.status === "not_found" || o.status === "unsupported") {
     return (

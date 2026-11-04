@@ -3,6 +3,7 @@ import type { Queryable } from "../db/client";
 import { toEventSummary, type EventSummary } from "../ingest/event-summary";
 import { getRefreshEntry } from "../ingest/refresh-log";
 import { EVENT_PROMPT_VERSION } from "../llm/prompts/event";
+import type { PriceMove } from "../llm/prompts/price-moves";
 
 /** Metrics shown on the research page. Banks get P/B and ROE inputs instead of EV-style lines. */
 const CORE_METRICS = [
@@ -55,6 +56,8 @@ export interface EventItem {
   accessionNo: string | null;
   /** Null until someone first opens this event. */
   summary: EventSummary | null;
+  /** For a big-move marker (type "news"): the move and the reason reported for it. */
+  move: PriceMove | null;
 }
 
 export interface OverviewData {
@@ -150,7 +153,7 @@ export function pivot(facts: FactRow[], metrics: string[], kind: "quarter" | "an
 
 type EventRow = {
   id: string; date: string; type: string; title: string; source_url: string | null; accession_no: string | null;
-  summary_content: { headline: string; summary: string; partial?: boolean } | null;
+  summary_content: { headline: string; summary: string; partial?: boolean; moves?: PriceMove[] } | null;
   summary_generated_at: string | null;
   summary_prompt_version: string | null;
 };
@@ -166,6 +169,7 @@ const toEventItem = (e: EventRow): EventItem => ({
   sourceUrl: e.source_url,
   accessionNo: e.accession_no,
   summary: e.summary_content && e.summary_prompt_version === EVENT_PROMPT_VERSION ? toEventSummary(e.summary_content, e.summary_generated_at!) : null,
+  move: e.summary_content?.moves?.find((m) => m.date === e.date) ?? null,
 });
 
 /**
@@ -211,7 +215,7 @@ export async function readOverview(q: Queryable, ticker: string): Promise<Overvi
     ),
     q.query<EventRow>(
       `select ${EVENT_COLUMNS} from events e left join ai_summaries s on s.id = e.summary_id
-       where e.ticker = $1 order by e.date desc, e.accession_no desc limit $2`,
+       where e.ticker = $1 and e.type <> 'news' order by e.date desc, e.accession_no desc limit $2`,
       [ticker, EVENTS_SHOWN],
     ),
     q.query<{ fiscal_year: number; fiscal_period: string; period_end: string | null; report_date: string; is_estimated_date: boolean; revenue: number | null; eps_diluted: number | null }>(
