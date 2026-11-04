@@ -183,10 +183,18 @@ export const METRIC_HELP: Record<string, string> = {
   loans_net: "Money the bank has lent out, less what it expects to lose.",
 };
 
+/** Initials and names like "HP", "AT&T", and "3M". */
+const KEEP_IN_CAPITALS = /^(?:[A-Z]{1,2}|.*[&\d].*)$/;
+const COMMON_SHORT_WORDS = new Set(["CO", "OF", "DE", "IN", "AN", "AS", "AT", "BY", "ON", "OR", "TO"]);
+
 /** "MICROSOFT CORP" -> "Microsoft Corp". SEC names are often all caps; mixed-case names stay as they are. */
 export function companyName(name: string): string {
   if (name !== name.toUpperCase()) return name;
-  return name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  if (/^\S{1,5}$/.test(name)) return name; // "AMD" is a name, not a word in capitals
+  return name
+    .split(" ")
+    .map((word) => (KEEP_IN_CAPITALS.test(word) && !COMMON_SHORT_WORDS.has(word) ? word : word.charAt(0) + word.slice(1).toLowerCase()))
+    .join(" ");
 }
 
 export const metricLabel = (metric: string) => METRIC_LABELS[metric] ?? metric.replace(/_/g, " ");

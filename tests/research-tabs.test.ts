@@ -106,6 +106,11 @@ describe("margins and periods", () => {
   it("tidies all-caps SEC names and leaves mixed-case ones alone", () => {
     expect(companyName("MICROSOFT CORP")).toBe("Microsoft Corp");
     expect(companyName("Apple Inc.")).toBe("Apple Inc.");
+    expect(companyName("AMD")).toBe("AMD");
+    expect(companyName("HP INC")).toBe("HP Inc");
+    expect(companyName("AT&T INC")).toBe("AT&T Inc");
+    expect(companyName("3M CO")).toBe("3M Co");
+    expect(companyName("JPMORGAN CHASE & CO")).toBe("Jpmorgan Chase & Co");
   });
 });
 
