@@ -1,8 +1,9 @@
 import type { RiskMeasures } from "@/lib/financials/risk";
 import { formatPercent } from "@/lib/ui/format";
+import { THEME } from "@/lib/ui/theme";
 
 /** Green at the calm end, red at the jumpy end. These show how much a stock moves, not whether it's good. */
-const GRADIENT = "linear-gradient(to right, #16a34a, #eab308, #dc2626)";
+const GRADIENT = `linear-gradient(to right, ${THEME.up}, #eab308, ${THEME.down})`;
 
 interface Scale {
   max: number;

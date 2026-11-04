@@ -65,7 +65,7 @@ export function groupEventsByBar(events: EventItem[], barDates: string[], types:
 const STYLE: Record<MarkerType, Omit<MarkerSpec, "id" | "time">> = {
   earnings: { position: "aboveBar", shape: "circle", color: THEME.accent, size: 1.4, text: "E" },
   "8k": { position: "aboveBar", shape: "square", color: THEME.ink, size: 1 },
-  news: { position: "aboveBar", shape: "arrowUp", color: THEME.accent, size: 1 },
+  news: { position: "aboveBar", shape: "arrowUp", color: THEME.up, size: 1 },
   periodic_filing: { position: "belowBar", shape: "triangle", color: THEME.muted, size: 1 },
   insider: { position: "belowBar", shape: "circle", color: THEME.faint, size: 0.6 },
 };
@@ -82,7 +82,7 @@ export function buildMarkers(groups: Map<string, EventItem[]>): MarkerSpec[] {
         const top = MARKER_TYPES.find((t) => STYLE[t].position === position && events.some((e) => e.type === t));
         if (!top) return [];
         const down = top === "news" && (events.find((e) => e.type === "news")?.move?.pct ?? 0) < 0;
-        return [{ id: time, time, ...STYLE[top], ...(down ? { shape: "arrowDown" as const } : {}) }];
+        return [{ id: time, time, ...STYLE[top], ...(down ? { shape: "arrowDown" as const, color: THEME.down } : {}) }];
       }),
     )
     .sort((a, b) => a.time.localeCompare(b.time));

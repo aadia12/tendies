@@ -27,7 +27,7 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
 ## Design rules
 
 - **Square corners everywhere.** `borderRadius` is set to `0` in the Tailwind config. Never use `rounded-*` classes or inline border-radius. This applies to buttons, inputs, cards, modals, tooltips, chart containers, and badges.
-- The UI should be clean and minimal: lots of whitespace, a restrained neutral palette with one accent color, and clear type hierarchy. Use thin 1px borders instead of shadows. The one exception is the green-to-red gradient on the volatility and beta sliders.
+- The UI should be clean and minimal: lots of whitespace, a restrained neutral palette with one accent color, and clear type hierarchy. Use thin 1px borders instead of shadows. The one exception is green and red on the big-move chart arrows and the volatility and beta sliders.
 - Every data card shows an "as of" date.
 - Every AI output and every export ends with this disclaimer: "For research purposes only. Not investment advice."
 - Long/short points go under "Bull (long) arguments" and "Bear (short) arguments" headers, as bullets with a short bold intro. They're arguments investors make, never recommendations, and any claim that isn't established fact names who makes it.

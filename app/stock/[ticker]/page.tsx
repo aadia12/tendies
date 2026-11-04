@@ -31,10 +31,6 @@ export default async function OverviewPage({ params }: Props) {
             <PriceChart bars={o.prices.bars} events={o.chartEvents} movesLoading={o.priceMovesPending} />
           </Card>
 
-          <Card title="How much it moves" asOf={o.risk.to ? formatDate(o.risk.to) : null}>
-            <RiskSliders risk={o.risk} loadingMarket={o.marketPricesLoading} />
-          </Card>
-
           <div className="grid gap-6 lg:grid-cols-3">
             <Card title="Key metrics" asOf={o.asOf.financials ? `filing of ${formatDate(o.asOf.financials)}` : null} className="lg:col-span-2">
               <KeyMetrics ticker={ticker} financials={o.financials} isBank={o.company.isBank} business={o.businessMetrics} />
@@ -43,6 +39,10 @@ export default async function OverviewPage({ params }: Props) {
               <AboutCompany about={o.about} ai={o.aboutAi} />
             </Card>
           </div>
+
+          <Card title="How much it moves" asOf={o.risk.to ? formatDate(o.risk.to) : null}>
+            <RiskSliders risk={o.risk} loadingMarket={o.marketPricesLoading} />
+          </Card>
 
           <CompsCard comps={o.comps} footer={`/stock/${ticker}/comps`} />
 

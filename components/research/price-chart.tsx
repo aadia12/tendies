@@ -201,7 +201,8 @@ export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]
           </div>
         ) : (
           <p className="text-xs text-muted">
-            Click a marker for an AI summary of what happened. <span className="text-accent">E</span> earnings · ■ 8-K · <span className="text-accent">↑↓</span> big moves · ▲ 10-K / 10-Q · ● insider.
+            Click a marker for an AI summary of what happened. <span className="text-accent">E</span> earnings · ■ 8-K · <span style={{ color: THEME.up }}>↑</span>
+            <span style={{ color: THEME.down }}>↓</span> big moves · ▲ 10-K / 10-Q · ● insider.
             {movesLoading && " Looking for news behind this stock's biggest moves…"}
           </p>
         )}

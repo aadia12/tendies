@@ -16,6 +16,7 @@ import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { parsePriceMoves, PRICE_MOVES_MAX_DATES, PRICE_MOVES_PROMPT_VERSION, publishableMove } from "@/lib/llm/prompts/price-moves";
 import { buildMarkers, DEFAULT_MARKER_TYPES, groupEventsByBar } from "@/lib/ui/chart-data";
+import { THEME } from "@/lib/ui/theme";
 import { createFixtureMarketstackClient } from "@/lib/providers/marketstack/client";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
@@ -202,8 +203,8 @@ describe("chart markers", () => {
 
   it("big moves are on by default, with an arrow pointing the way the stock went", () => {
     expect(DEFAULT_MARKER_TYPES).toContain("news");
-    expect(markers([ev("news", 6.3)]).map((m) => m.shape)).toEqual(["arrowUp"]);
-    expect(markers([ev("news", -6.2)]).map((m) => m.shape)).toEqual(["arrowDown"]);
+    expect(markers([ev("news", 6.3)]).map((m) => [m.shape, m.color])).toEqual([["arrowUp", THEME.up]]);
+    expect(markers([ev("news", -6.2)]).map((m) => [m.shape, m.color])).toEqual([["arrowDown", THEME.down]]);
   });
 
   it("a filing on the same day keeps its own marker above the line", () => {
