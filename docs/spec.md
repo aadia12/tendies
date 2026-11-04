@@ -137,7 +137,7 @@ The tables fall into two groups: shared market data, cached once per ticker for 
 - `input_hash` on `ai_summaries` is a hash of the source data fed to the LLM. If the hash hasn't changed at refresh time, skip regeneration. That saves most weekly LLM spend on quiet tickers.
 - `prompt_version` lets you regenerate every summary after you improve a prompt, without guessing which rows are stale.
 - A user's balance is `SUM(credit_ledger.delta)`. Never store it as a mutable number, so billing disputes have an audit trail.
-- Export reads only from these tables, so the Markdown export always matches what the user saw.
+- Export reads only from these tables, so the export always matches what the user saw. Readers can copy or download Markdown, which summarizes prices rather than listing every daily close, or save a PDF through the browser's print window, using a print layout of the Overview.
 
 ## Refresh rules and cache policy
 

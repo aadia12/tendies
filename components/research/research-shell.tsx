@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { CompanyHeader } from "@/components/research/cards";
+import { ExportMenu } from "@/components/research/export-menu";
 import { RefreshUntilReady } from "@/components/research/refresh-until-ready";
 import { getTickerOverview, type TickerOverview } from "@/lib/data/get-ticker-overview";
 
@@ -59,11 +60,16 @@ export async function ResearchShell({ ticker, tab, writeBullBear = false, writeP
     );
   }
 
+  const stillWriting = hasPendingWork(o) || o.bullBear.status === "pending";
+
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
       <CompanyHeader data={o} refreshing={o.status === "stale-refreshing"} />
 
-      <nav aria-label="Research sections" className="-mt-2 overflow-x-auto border-b border-line">
+      <p className="hidden text-xs text-muted print:block">Tendies research report, printed from the Overview page.</p>
+
+      <div className="-mt-2 flex items-center gap-4 border-b border-line print:hidden">
+      <nav aria-label="Research sections" className="min-w-0 flex-1 overflow-x-auto">
         <ul className="flex gap-6 text-sm">
           {TABS.map((t) => (
             <li key={t.id}>
@@ -78,6 +84,8 @@ export async function ResearchShell({ ticker, tab, writeBullBear = false, writeP
           ))}
         </ul>
       </nav>
+        <ExportMenu ticker={ticker} onOverview={tab === "overview"} stillLoading={stillWriting} />
+      </div>
 
       {children(o)}
 
@@ -88,7 +96,11 @@ export async function ResearchShell({ ticker, tab, writeBullBear = false, writeP
           ))}
         </div>
       )}
-      {(hasPendingWork(o) || o.bullBear.status === "pending" || (o.bullBear.status === "ready" && o.bullBear.refreshing)) && <RefreshUntilReady maxMs={writeBullBear ? RESEARCH_WAIT_MS : undefined} />}
+      {(stillWriting || (o.bullBear.status === "ready" && o.bullBear.refreshing)) && (
+        <div className="print:hidden">
+          <RefreshUntilReady maxMs={writeBullBear ? RESEARCH_WAIT_MS : undefined} />
+        </div>
+      )}
     </main>
   );
 }

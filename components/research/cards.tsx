@@ -41,7 +41,7 @@ export function CompanyHeader({ data, refreshing }: { data: OverviewData; refres
           )}
           <div className="text-xs text-muted">
             Close {formatDate(last.date)}
-            {refreshing && " · refreshing in background"}
+            {refreshing && <span className="print:hidden"> · refreshing in background</span>}
           </div>
         </div>
       )}

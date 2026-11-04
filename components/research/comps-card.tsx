@@ -60,7 +60,7 @@ function CompsBody({ data, analysis, customizeHref }: { data: CompsData; analysi
           {anyAnnual && " Some figures use the latest full year."}
         </p>
         {customizeHref && (
-          <p>
+          <p className="print:hidden">
             <Link href={customizeHref} className="text-accent hover:underline">
               Compare with other companies →
             </Link>

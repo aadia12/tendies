@@ -43,3 +43,39 @@ body {
   background: var(--color-surface);
   color: var(--color-body);
 }
+
+/* Printing a research page, which is how the PDF export works. */
+@media print {
+  @page {
+    margin: 0.5in;
+  }
+
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  section {
+    break-inside: avoid;
+  }
+
+  /*
+   * Paper can't scroll sideways, so wide tables fit the page instead. Data tables only: the chart
+   * library lays itself out with a table too, and these rules would break it.
+   */
+  .overflow-x-auto {
+    overflow: visible;
+  }
+
+  table.tabular-nums {
+    min-width: 0 !important;
+    font-size: 11px;
+  }
+
+  table.tabular-nums th,
+  table.tabular-nums td {
+    position: static !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+  }
+}
