@@ -5,6 +5,7 @@ import { CompsCard } from "@/components/research/comps-card";
 import { KeyMetrics } from "@/components/research/key-metrics";
 import { PriceChart } from "@/components/research/price-chart";
 import { parseTicker, ResearchShell } from "@/components/research/research-shell";
+import { RiskSliders } from "@/components/research/risk-sliders";
 import { Card } from "@/components/ui/card";
 import { formatDate } from "@/lib/ui/format";
 
@@ -23,11 +24,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function OverviewPage({ params }: Props) {
   const ticker = parseTicker((await params).ticker);
   return (
-    <ResearchShell ticker={ticker} tab="overview" writeBullBear>
+    <ResearchShell ticker={ticker} tab="overview" writeBullBear writePriceMoves>
       {(o) => (
         <>
           <Card title="Price and filings" asOf={o.asOf.prices ? `${formatDate(o.asOf.prices)} close` : null}>
-            <PriceChart bars={o.prices.bars} events={o.chartEvents} />
+            <PriceChart bars={o.prices.bars} events={o.chartEvents} movesLoading={o.priceMovesPending} />
           </Card>
 
           <div className="grid gap-6 lg:grid-cols-3">
@@ -38,6 +39,10 @@ export default async function OverviewPage({ params }: Props) {
               <AboutCompany about={o.about} ai={o.aboutAi} />
             </Card>
           </div>
+
+          <Card title="How much it moves" asOf={o.risk.to ? formatDate(o.risk.to) : null}>
+            <RiskSliders risk={o.risk} loadingMarket={o.marketPricesLoading} />
+          </Card>
 
           <CompsCard comps={o.comps} footer={`/stock/${ticker}/comps`} />
 

@@ -197,5 +197,5 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   periodic_filing: "10-K / 10-Q",
   insider: "Insider",
   press_release: "Press release",
-  news: "News",
+  news: "Big moves",
 };

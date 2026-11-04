@@ -4,11 +4,13 @@ import { manualPeerSource, type PeerSource } from "../comps/peer-sources";
 import { getDb } from "../db";
 import { getEnv } from "../env";
 import { buildComps, compsLockKey } from "../ingest/comps";
+import { benchmarkDue, refreshBenchmark } from "../ingest/benchmark";
 import { aboutLockKey, aboutSummaryDue, generateAboutSummary, readAboutSummary } from "../ingest/about-summary";
 import { bullBearDue, generateBullBear, readBullBear, type BullBear } from "../ingest/bull-bear";
 import { businessMetricsDue, businessMetricsLockKey, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
 import { compsAnalysisDue, compsAnalysisLockKey, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
+import { generatePriceMoves, priceMovesDue, priceMovesLockKey } from "../ingest/price-moves";
 import { waitForIngest } from "../ingest/lock";
 import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
 import { compsAnalyzable } from "../llm/prompts/comps";
@@ -16,7 +18,9 @@ import { logger } from "../log";
 import { getEdgarClient } from "../providers/edgar/client";
 import { getMarketstackClient } from "../providers/marketstack/client";
 import { compsBuildError, compsNeedsBuild, readComps, type CompsAnalysisView, type CompsData, type CompsView } from "./comps";
+import type { RiskMeasures } from "../financials/risk";
 import { checkFreshness } from "./freshness";
+import { readRisk } from "./risk";
 import { readOverview, type OverviewData } from "./read-overview";
 
 const log = logger("data");
@@ -24,6 +28,7 @@ const log = logger("data");
 /** Roughly what a job reserves against the monthly budget before it runs. */
 const SHORT_TEXT_RESERVE_USD = 0.05;
 const RESEARCH_RESERVE_USD = 0.3;
+const MOVES_RESERVE_USD = 0.1;
 
 export type AboutAiView = { status: "ready"; description: string; generatedAt: string } | { status: "pending" } | { status: "unavailable" };
 export type BusinessMetricsView = { status: "ready"; data: BusinessMetrics } | { status: "pending" } | { status: "unavailable" };
@@ -38,10 +43,14 @@ interface AiExtras {
 export interface OverviewOptions {
   /** Web research is the most expensive AI text, so only the pages that show it ask for it. */
   writeBullBear?: boolean;
+  /** Looking into big price moves is web research too, and only the chart shows it. */
+  writePriceMoves?: boolean;
+  /** Keeps the market's closes current, which uses a Marketstack request. Only the sliders need it. */
+  refreshMarketPrices?: boolean;
 }
 
 export type TickerOverview =
-  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView; bullBear: BullBearView } & AiExtras & OverviewData)
+  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView; bullBear: BullBearView; risk: RiskMeasures; marketPricesLoading: boolean; priceMovesPending: boolean } & AiExtras & OverviewData)
   | { ticker: string; status: "unsupported"; reason: string; detail: string }
   | { ticker: string; status: "not_found"; detail: string };
 
@@ -93,8 +102,10 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
     if (!data) throw new Error(`Ingest of ${ticker} finished but no data was stored`);
     const comps = await compsFor(ticker, data, d, now(), schedule);
     const extras = await aiExtrasFor(ticker, data, d, now(), schedule);
+    const risk = await riskFor(ticker, d, now(), schedule, options);
+    const priceMovesPending = await priceMovesFor(ticker, data, d, now(), schedule, options);
     const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
-    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, bullBear, ...extras, ...data };
+    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, bullBear, ...risk, priceMovesPending, ...extras, ...data };
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
@@ -115,8 +126,10 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
   }
   const comps = await compsFor(ticker, data, d, now(), schedule, refreshDone);
   const extras = await aiExtrasFor(ticker, data, d, now(), schedule, refreshDone);
+  const risk = await riskFor(ticker, d, now(), schedule, options);
+  const priceMovesPending = await priceMovesFor(ticker, data, d, now(), schedule, options, refreshDone);
   const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
-  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, bullBear, ...extras, ...data };
+  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, bullBear, ...risk, priceMovesPending, ...extras, ...data };
 }
 
 /** Reads the comps table and schedules a background build when one is due (stale-while-revalidate). */
@@ -213,6 +226,48 @@ async function aiExtrasFor(
   };
 }
 
+/** Beta and volatility from stored closes, keeping the market's closes current in the background. */
+async function riskFor(ticker: string, d: OverviewDeps, now: Date, schedule: (task: () => Promise<unknown>) => void, options: OverviewOptions): Promise<{ risk: RiskMeasures; marketPricesLoading: boolean }> {
+  const due = !!options.refreshMarketPrices && (await benchmarkDue(d.db, now));
+  if (due) {
+    schedule(async () => {
+      try {
+        await refreshBenchmark({ db: d.db, marketstack: d.marketstack, historyDays: d.historyDays, now: d.now });
+      } catch (e) {
+        log.warn("benchmark refresh failed", { error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
+  const risk = await readRisk(d.db, ticker);
+  return { risk, marketPricesLoading: due && risk.marketVolatility == null };
+}
+
+/** Looks into new big moves in the background. The chart shows at once, and its markers join it when this lands. */
+async function priceMovesFor(
+  ticker: string,
+  data: OverviewData,
+  d: OverviewDeps,
+  now: Date,
+  schedule: (task: () => Promise<unknown>) => void,
+  options: OverviewOptions,
+  refreshDone: Promise<void> = Promise.resolve(),
+): Promise<boolean> {
+  const { llm } = d;
+  const due = !!llm && !!options.writePriceMoves && (await llm.hasBudgetFor(MOVES_RESERVE_USD)) && (await priceMovesDue(d.db, ticker, now));
+  if (llm && due) {
+    schedule(async () => {
+      await refreshDone;
+      await waitForIngest(d.db, ticker);
+      try {
+        await generatePriceMoves(ticker, data.company.name, { db: d.db, llm, now: d.now });
+      } catch (e) {
+        log.warn("price move research failed", { ticker, error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
+  return due;
+}
+
 /**
  * The bull and bear research goes last, so the page fills in from top to bottom. It waits for this
  * request's work and for jobs other requests started, including any refresh that could land a new
@@ -233,7 +288,7 @@ async function bullBearFor(
     const before = [...earlier];
     schedule(async () => {
       await Promise.all(before);
-      for (const key of [ticker, compsLockKey(ticker), compsAnalysisLockKey(ticker), aboutLockKey(ticker), businessMetricsLockKey(ticker)]) await waitForIngest(d.db, key);
+      for (const key of [ticker, compsLockKey(ticker), compsAnalysisLockKey(ticker), aboutLockKey(ticker), businessMetricsLockKey(ticker), priceMovesLockKey(ticker)]) await waitForIngest(d.db, key);
       try {
         await generateBullBear(ticker, { name: data.company.name, isBank: data.company.isBank }, { db: d.db, llm, now: d.now });
       } catch (e) {

@@ -61,12 +61,12 @@ function latestOnly(map: Map<string, PriceBar[]>): Map<string, PriceBar[]> {
   return new Map([...map].map(([t, bars]) => [t, bars.length ? [bars[bars.length - 1]!] : []]));
 }
 
-/** Response rows -> bars per symbol, within [from, to], ascending. Rows without a close are dropped. */
+/** Response rows -> bars per symbol, within [from, to], ascending. Rows without a real close are dropped: the vendor sometimes sends null or 0. */
 export function toBarsBySymbol(res: EodResponse, from: string, to: string): Map<string, PriceBar[]> {
   const out = new Map<string, PriceBar[]>();
   for (const r of res.data) {
     const date = r.date.slice(0, 10);
-    if (r.close == null || date < from || date > to) continue;
+    if (r.close == null || r.close <= 0 || date < from || date > to) continue;
     const symbol = r.symbol.toUpperCase();
     const list = out.get(symbol) ?? [];
     list.push({

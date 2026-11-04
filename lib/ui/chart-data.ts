@@ -5,11 +5,11 @@ export type ChartRange = "1M" | "3M" | "6M" | "YTD" | "1Y";
 export const CHART_RANGES: ChartRange[] = ["1M", "3M", "6M", "YTD", "1Y"];
 
 /** Marker event types, in display priority (a day with several types above or below the line shows the first). */
-export const MARKER_TYPES = ["earnings", "8k", "periodic_filing", "insider"] as const;
+export const MARKER_TYPES = ["earnings", "8k", "news", "periodic_filing", "insider"] as const;
 export type MarkerType = (typeof MARKER_TYPES)[number];
 
 /** 10-Ks and 10-Qs land right after earnings, and Form 4s are numerous, so both start hidden. */
-export const DEFAULT_MARKER_TYPES: MarkerType[] = ["earnings", "8k"];
+export const DEFAULT_MARKER_TYPES: MarkerType[] = ["earnings", "8k", "news"];
 
 export interface Bar {
   date: string;
@@ -28,7 +28,7 @@ export interface MarkerSpec {
   time: string;
   position: "aboveBar" | "belowBar";
   /** "triangle" isn't a library shape; the chart draws those itself. */
-  shape: "circle" | "square" | "triangle";
+  shape: "circle" | "square" | "triangle" | "arrowUp" | "arrowDown";
   color: string;
   size: number;
   text?: string;
@@ -65,6 +65,7 @@ export function groupEventsByBar(events: EventItem[], barDates: string[], types:
 const STYLE: Record<MarkerType, Omit<MarkerSpec, "id" | "time">> = {
   earnings: { position: "aboveBar", shape: "circle", color: THEME.accent, size: 1.4, text: "E" },
   "8k": { position: "aboveBar", shape: "square", color: THEME.ink, size: 1 },
+  news: { position: "aboveBar", shape: "arrowUp", color: THEME.up, size: 1 },
   periodic_filing: { position: "belowBar", shape: "triangle", color: THEME.muted, size: 1 },
   insider: { position: "belowBar", shape: "circle", color: THEME.faint, size: 0.6 },
 };
@@ -79,7 +80,9 @@ export function buildMarkers(groups: Map<string, EventItem[]>): MarkerSpec[] {
     .flatMap(([time, events]) =>
       (["aboveBar", "belowBar"] as const).flatMap((position) => {
         const top = MARKER_TYPES.find((t) => STYLE[t].position === position && events.some((e) => e.type === t));
-        return top ? [{ id: time, time, ...STYLE[top] }] : [];
+        if (!top) return [];
+        const down = top === "news" && (events.find((e) => e.type === "news")?.move?.pct ?? 0) < 0;
+        return [{ id: time, time, ...STYLE[top], ...(down ? { shape: "arrowDown" as const, color: THEME.down } : {}) }];
       }),
     )
     .sort((a, b) => a.time.localeCompare(b.time));

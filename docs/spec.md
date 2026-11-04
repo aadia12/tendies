@@ -51,6 +51,8 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | Analyst estimates | Not in v1 | — | Vendor consensus data |
 | Bank comps (e.g. JPM) | P/E, P/B, ROE instead of EV multiples. "Revenue" falls back to total net revenue | $0 | — |
 | Business model text | 10-K Items 1 and 7, fed to the LLM. Recent IPOs with no 10-K use the S-1 | LLM cost only | — |
+| Reasons for big price moves | Claude's web search (Haiku, up to 4 searches), kept only with a source dated around the move | About $0.04 per ticker | Licensed news feed |
+| Beta and volatility | Calculated on read from stored closes and SPY, an ETF tracking the S&P 500 (index data needs a paid plan) | 1 Marketstack request per weekly refresh | Longer history on a paid plan |
 | Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Claude's web search (3 searches), each source linked and dated | About $0.15 per ticker | Licensed news and transcripts |
 
 ## Research page tabs
@@ -59,7 +61,7 @@ The product is for retail investors, so every page stays simple and free of jarg
 
 | Tab | What it shows |
 | --- | --- |
-| Overview | Price chart with event markers, Key Metrics (5-8 rows, including up to 2 AI-pulled business metrics), plain-English company description, comps table with a short AI explanation, bull and bear arguments. Sections fill in from top to bottom |
+| Overview | Price chart with event and big-move markers, volatility and beta sliders, Key Metrics (5-8 rows, including up to 2 AI-pulled business metrics), plain-English company description, comps table with a short AI explanation, bull and bear arguments. Sections fill in from top to bottom |
 | Financials | Every stored metric by quarter or year. Clicking a metric charts it |
 | Comps | The comps table, where readers can add and remove tickers. Their picks live in the URL and never change the stored comp set. New tickers get a light ingest and one metered latest-price call if due |
 | Earnings | Past earnings and the estimated next report |
@@ -113,9 +115,10 @@ The tables fall into two groups: shared market data, cached once per ticker for 
 | `events` | `id` | `ticker`, `date`, `type` (`earnings`, `8k`, `periodic_filing`, `insider`, `press_release`, `news`), `title`, `source_url`, `accession_no`, `summary_id` | Chart markers, alerts |
 | `earnings` | `ticker`, `fiscal_year`, `fiscal_period` | `report_date`, `is_estimated_date`, `release_accession`, `revenue`, `eps_diluted`, `summary_id` | Chart, earnings card |
 | `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name + rationale per peer), `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
-| `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`, `key_metrics`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
+| `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`, `key_metrics`, `price_moves`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
 | `refresh_log` | `source`, `key` | `last_fetched_at`, `status`, `etag`, `error` | Cache scheduler |
 | `ticker_directory` | `ticker` | `cik`, `name`, `search_name`, `position` (place in the SEC's list, roughly largest first) | Search by company name or ticker |
+| `benchmark_bars` | `symbol`, `date` | `close`, `adj_close`, `source` | Beta and volatility |
 | `llm_calls` | `id` | `month_key`, `purpose`, `ticker`, `model`, `prompt_version`, `input_hash`, `status`, `input_tokens`, `output_tokens`, `cost_micros` | Claude API spend ledger, monthly budget cap |
 
 ### Per-user records
@@ -153,6 +156,8 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
 | AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
+| AI: reasons for big price moves | Each date once, when the Overview is opened and a new big move exists. Skips days a filing explains | New big move | — |
+| Market benchmark (SPY) | Weekly | — | 7 days |
 | AI: bull and bear arguments | Only when the Overview or Bull & Bear tab is opened, and last, after the sections above it. Web results can't be hashed, and each run costs about $0.15, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
 | AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
 | AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |

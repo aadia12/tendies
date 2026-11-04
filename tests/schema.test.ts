@@ -15,6 +15,8 @@ const SPEC_TABLES = [
   "llm_calls",
   // added: company name search
   "ticker_directory",
+  // added: market benchmark for beta
+  "benchmark_bars",
 ];
 
 let db: Db;

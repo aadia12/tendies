@@ -23,6 +23,7 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EventSummary } from "@/components/research/event-summary";
+import { MoveReason } from "@/components/research/move-reason";
 import { TriangleMarkers } from "@/components/research/triangle-markers";
 import { ToggleGroup } from "@/components/ui/controls";
 import type { EventItem } from "@/lib/data/read-overview";
@@ -41,7 +42,7 @@ import {
 import { EVENT_TYPE_LABELS, formatDate, formatPrice } from "@/lib/ui/format";
 import { THEME } from "@/lib/ui/theme";
 
-export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] }) {
+export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]; events: EventItem[]; movesLoading?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
@@ -183,24 +184,26 @@ export function PriceChart({ bars, events }: { bars: Bar[]; events: EventItem[] 
                 <li key={e.id} className="py-2">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                     <span className="text-sm text-ink">
-                      <span className="mr-2 text-xs text-muted">{EVENT_TYPE_LABELS[e.type] ?? e.type}</span>
-                      {e.title}
+                      <span className="mr-2 text-xs text-muted">{e.move ? `${e.move.pct > 0 ? "Up" : "Down"} ${Math.abs(e.move.pct)}%` : (EVENT_TYPE_LABELS[e.type] ?? e.type)}</span>
+                      {!e.move && e.title}
                       {e.date !== selected && <span className="ml-2 text-xs text-muted">filed {formatDate(e.date)}</span>}
                     </span>
-                    {e.sourceUrl && (
+                    {e.sourceUrl && !e.move && (
                       <a href={e.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">
                         View on SEC.gov ↗
                       </a>
                     )}
                   </div>
-                  <EventSummary eventId={e.id} initial={e.summary} />
+                  {e.move ? <MoveReason move={e.move} /> : <EventSummary eventId={e.id} initial={e.summary} />}
                 </li>
               ))}
             </ul>
           </div>
         ) : (
           <p className="text-xs text-muted">
-            Click a marker for an AI summary of the filings behind it. <span className="text-accent">E</span> earnings · ■ 8-K · ▲ 10-K / 10-Q · ● insider.
+            Click a marker for an AI summary of what happened. <span className="text-accent">E</span> earnings · ■ 8-K · <span style={{ color: THEME.up }}>↑</span>
+            <span style={{ color: THEME.down }}>↓</span> big moves · ▲ 10-K / 10-Q · ● insider.
+            {movesLoading && " Looking for news behind this stock's biggest moves…"}
           </p>
         )}
       </div>
