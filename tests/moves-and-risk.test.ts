@@ -14,7 +14,7 @@ import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { generatePriceMoves, priceMovesDue } from "@/lib/ingest/price-moves";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
-import { parsePriceMoves, PRICE_MOVES_MAX_DATES } from "@/lib/llm/prompts/price-moves";
+import { parsePriceMoves, PRICE_MOVES_MAX_DATES, PRICE_MOVES_PROMPT_VERSION, publishableMove } from "@/lib/llm/prompts/price-moves";
 import { buildMarkers, DEFAULT_MARKER_TYPES, groupEventsByBar } from "@/lib/ui/chart-data";
 import { createFixtureMarketstackClient } from "@/lib/providers/marketstack/client";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
@@ -179,10 +179,17 @@ describe("reading the AI's answer", () => {
     expect(parsePriceMoves(text, c, ages, asked, NOW).map((m) => m.headline)).toEqual(["First"]);
   });
 
-  it("removes a sentence that only restates the first", () => {
-    const text = "MOVE: 2026-06-01 :: Chip :: Shares rose after Nvidia unveiled a new chip. Nvidia unveiled a new chip and shares rose.";
+  it("keeps only the one sentence, dropping source text the model pasted after it", () => {
+    const text = "MOVE: 2026-06-01 :: Chip :: Shares rose about 6% after a new chip, Yahoo reported. Nvidia (NASDAQ:NVDA) jumped in the afternoon session after unveiling a chip.";
     const moves = parsePriceMoves(text, [cite(text, "Shares rose", "https://a.com/x")], new Map([["https://a.com/x", "155 days ago"]]), asked, NOW);
-    expect(moves[0]!.summary).toBe("Shares rose after Nvidia unveiled a new chip.");
+    expect(moves[0]!.summary).toBe("Shares rose about 6% after a new chip, Yahoo reported.");
+  });
+
+  it("what a reader sees is tidied on read, and a move left with no accepted source is hidden", () => {
+    const saved = { date: "2026-06-01", pct: 6.3, headline: "H", summary: "One sentence. A pasted sentence.", sources: [{ url: "https://www.reuters.com/a", title: "T", publishedOn: "2026-06-01" }] };
+    expect(publishableMove(saved)!.summary).toBe("One sentence.");
+    expect(publishableMove({ ...saved, sources: [{ url: "https://koalagains.com/a", title: "T", publishedOn: "2026-06-01" }] })).toBeNull();
+    expect(publishableMove({ ...saved, sources: [...saved.sources, { url: "https://www.koalagains.com/b", title: "T", publishedOn: "2026-06-01" }] })!.sources).toHaveLength(1);
   });
 });
 
@@ -322,7 +329,7 @@ describe("generating reasons", () => {
     expect(o.events.every((e) => e.type !== "news")).toBe(true); // the filings list stays filings
 
     const [row] = await db.query<{ model: string; prompt_version: string; input_hash: string }>("select model, prompt_version, input_hash from ai_summaries where kind = 'price_moves'");
-    expect(row).toMatchObject({ model: "claude-haiku-5-5", prompt_version: "price-moves-1" });
+    expect(row).toMatchObject({ model: "claude-haiku-5-5", prompt_version: PRICE_MOVES_PROMPT_VERSION });
     expect(row!.input_hash).toHaveLength(64);
 
     expect(await generatePriceMoves(ticker, ticker, { db, llm, now: () => NOW })).toMatch(/skipped|generated/);

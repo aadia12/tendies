@@ -20,6 +20,7 @@ export const BLOCKED_DOMAINS = [
   "gloom.sh",
   "biggo.com",
   "indmoney.com",
+  "koalagains.com",
 ];
 
 /** How the model marks an argument with no web source, so an uncited claim can't pass as our own. */
@@ -135,6 +136,8 @@ export function parseBullBear(text: string, citations: CitationSpan[], pageAges:
 const MAX_SENTENCES = 3;
 /** A sentence ends at punctuation and a space, before a capital, digit, or quote, so "$96.2B" and "St. says" don't split. */
 const SENTENCE_BREAK = /(?<=[.!?]["”]?)\s+(?=[A-Z0-9"“$])/;
+
+export const firstSentence = (text: string) => text.split(SENTENCE_BREAK)[0] ?? text;
 
 /** This share of a sentence's words already said earlier makes it a repeat. */
 const REPEAT_SHARE = 0.7;
