@@ -1,7 +1,9 @@
 import "server-only";
 import { eodAvailableAt, lastCompletedSession } from "../calendar/market";
 import type { Queryable } from "../db/client";
-import { manualPeerSource, type PeerPick, type PeerSource } from "../comps/peer-sources";
+import { fillSeats } from "../comps/allocate";
+import { namesMatch } from "../comps/names";
+import { manualPeerSource, normalizeTicker, type PeerPick, type PeerSource } from "../comps/peer-sources";
 import { logger } from "../log";
 import { ingestTicker, type IngestDeps } from "./ingest-ticker";
 import { claimIngest, releaseIngest } from "./lock";
@@ -29,12 +31,14 @@ export type BuildCompsResult =
 export const compsLockKey = (ticker: string) => `comps:${ticker}`;
 
 /**
- * Builds (or refreshes) a ticker's comp set: peer source -> light-ingest each peer (which also
- * validates it: unknown, foreign, or fund tickers come back unsupported and are dropped) -> one
- * latest-price call for peers that need it, using one metered request per peer -> comp_sets row. Idempotent.
+ * Builds (or refreshes) a ticker's comp set: peer source -> fill each business line's seats with
+ * its first usable candidates (a light ingest validates each: unknown, foreign, or fund tickers come
+ * back unsupported and are dropped, and an AI pick must match the name EDGAR has for its ticker) ->
+ * one latest-price call for peers that need it, using one metered request per peer -> comp_sets row.
+ * Idempotent. The source is asked inside the lock, since an AI source may make a paid call.
  */
 export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<BuildCompsResult> {
-  const ticker = rawTicker.trim().toUpperCase();
+  const ticker = normalizeTicker(rawTicker);
   const now = deps.now ?? (() => new Date());
   const { db } = deps;
   const source = deps.peerSource ?? manualPeerSource;
@@ -45,33 +49,43 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
   );
   if (!target) return { status: "no_target", ticker };
 
-  const picks = await source.pick({ ticker, name: target.name, sicCode: target.sic_code, isBank: target.is_bank });
-  if (!picks) return { status: "no_peer_set", ticker };
-
   if (!(await claimIngest(db, compsLockKey(ticker), now()))) return { status: "busy", ticker };
 
   const tracker = new FetchTracker(now);
   const warnings: string[] = [];
   const dropped: { ticker: string; reason: string }[] = [];
   try {
-    // Peers the last build (same source, within 90 days) already rejected aren't re-checked:
-    // the scope guard stores nothing for them, so re-checking would cost EDGAR calls every rebuild.
-    const previous = await previousRejections(db, ticker, source.method, now());
+    const selection = await source.select({ ticker, name: target.name, sicCode: target.sic_code, isBank: target.is_bank });
+    if (!selection) {
+      await releaseIngest(db, compsLockKey(ticker), now(), { status: "ok" });
+      return { status: "no_peer_set", ticker };
+    }
 
-    // 1. Peers: dedupe, drop self, light-ingest (= validate) each.
-    const kept: PeerPick[] = [];
+    // Peers the last build (same method, within 90 days) already rejected aren't re-checked:
+    // the scope guard stores nothing for them, so re-checking would cost EDGAR calls every rebuild.
+    const previous = await previousRejections(db, ticker, selection.method, now());
+
+    // 1. Peers: dedupe, drop self, light-ingest (= validate) each, until every seat is filled.
+    const requested: string[] = [];
     const seen = new Set<string>([ticker]);
-    for (const pick of picks) {
-      const peer = pick.ticker.trim().toUpperCase();
+    const accept = async (pick: PeerPick): Promise<boolean> => {
+      const peer = normalizeTicker(pick.ticker);
+      requested.push(peer);
       if (seen.has(peer)) {
         if (peer === ticker) dropped.push({ ticker: peer, reason: "the company itself" });
-        continue;
+        return false;
       }
       seen.add(peer);
-      const reason = previous.has(peer) ? "rejected on the previous build" : await ensurePeerIngested(db, peer, deps, now());
+      let reason = previous.has(peer) ? "rejected on the previous build" : await ensurePeerIngested(db, peer, deps, now());
+      if (!reason && selection.method === "llm") reason = await nameMismatch(db, peer, pick.name);
       if (reason) dropped.push({ ticker: peer, reason });
-      else kept.push({ ...pick, ticker: peer });
-    }
+      return !reason;
+    };
+    const chosen = await fillSeats(
+      selection.groups.map((g) => ({ seats: g.seats, share: g.line?.sharePct ?? 1, candidates: g.candidates })),
+      accept,
+    );
+    const kept: PeerPick[] = chosen.flat().map((p) => ({ ...p, ticker: normalizeTicker(p.ticker) }));
     for (const d of dropped) warnings.push(`Dropped peer ${d.ticker}: ${d.reason}.`);
     // A transient failure isn't a rejection: don't remember it, so the next build retries the peer.
     const retryable = new Set(dropped.filter((d) => d.reason.includes("will retry")).map((d) => d.ticker));
@@ -85,21 +99,23 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
       db,
       {
         table: "comp_sets",
-        columns: ["ticker", "peers", "requested_peers", "method", "peer_details"],
+        columns: ["ticker", "peers", "requested_peers", "method", "peer_details", "business_lines", "chosen_at"],
         conflict: ["ticker"],
       },
       [[
         ticker,
         kept.map((p) => p.ticker),
-        picks.map((p) => p.ticker.trim().toUpperCase()).filter((p) => !retryable.has(p)),
-        source.method,
+        requested.filter((p) => !retryable.has(p)),
+        selection.method,
         JSON.stringify(kept),
+        JSON.stringify(selection.groups.flatMap((g) => (g.line ? [g.line] : []))),
+        selection.chosenAt ?? now().toISOString(),
       ]],
     );
 
     await tracker.flush(db);
     await releaseIngest(db, compsLockKey(ticker), now(), { status: "ok" });
-    log.info("built", { ticker, peers: kept.length, dropped: dropped.length, priced: needPrice.length });
+    log.info("built", { ticker, method: selection.method, peers: kept.length, dropped: dropped.length, priced: needPrice.length });
     return { status: "ok", ticker, peers: kept.map((p) => p.ticker), dropped, priced, warnings };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -107,6 +123,12 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
     await releaseIngest(db, compsLockKey(ticker), now(), { status: "error", error: message }).catch(() => undefined);
     throw e;
   }
+}
+
+/** A drop reason when EDGAR's name for the ticker isn't the company the AI meant, else null. */
+async function nameMismatch(db: Queryable, peer: string, given: string): Promise<string | null> {
+  const [row] = await db.query<{ name: string }>("select name from tickers where ticker = $1", [peer]);
+  return row && !namesMatch(given, row.name) ? `named "${given}", but ${peer} is ${row.name}` : null;
 }
 
 /** One latest-price call for whichever of these tickers are due (one metered request each). No call if none are. */

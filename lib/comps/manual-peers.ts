@@ -1,5 +1,5 @@
 /**
- * Hand-picked comp sets (comp_sets.method = 'manual') until the AI peer picker is connected.
+ * Hand-picked comp sets (comp_sets.method = 'manual'), used when the AI peer picker can't run (AI off or over budget).
  * Peers are direct competitors in the same industry vertical, limited to U.S.-listed 10-K filers
  * (v1 can't price foreign filers, so e.g. Samsung and TSMC are left out). Most comparable first.
  * Every ticker was checked against EDGAR on 2026-10-26: in the SEC ticker list, files 10-K/10-Q.
@@ -10,6 +10,8 @@ export interface PeerPick {
   name: string;
   /** One line on why this company is a competitor. */
   rationale: string;
+  /** The business line this peer stands in for (AI picks only). */
+  line?: string;
 }
 
 export const MANUAL_PEER_SETS: Readonly<Record<string, readonly PeerPick[]>> = {

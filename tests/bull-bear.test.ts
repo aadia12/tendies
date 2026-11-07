@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { listPeerSource } from "@/lib/comps/peer-sources";
 import { getTickerOverview } from "@/lib/data/get-ticker-overview";
 import type { Db } from "@/lib/db/client";
 import { bullBearDue, generateBullBear, readBullBear } from "@/lib/ingest/bull-bear";
@@ -274,7 +275,7 @@ describe("near the monthly budget", () => {
     const researchTransport: ResearchTransport = async () => reply();
     const llm = createLlmClient({ db, transport: null, researchTransport, budgetMicros: usdToMicros(0.01), now: () => FIXED_NOW });
     const tasks: (() => Promise<unknown>)[] = [];
-    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: { method: "manual", pick: async () => null }, schedule: (t) => void tasks.push(t) }, { writeBullBear: true });
+    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: listPeerSource("manual", () => null), schedule: (t) => void tasks.push(t) }, { writeBullBear: true });
     if (o.status === "not_found" || o.status === "unsupported") throw new Error("unexpected");
     expect(o.bullBear.status).toBe("unavailable");
     expect(o.aboutAi.status).toBe("unavailable");
@@ -319,7 +320,7 @@ describe("when it refreshes", () => {
 
 describe("on the page", () => {
   const overview = async (writeBullBear: boolean, llm: ReturnType<typeof fakeLlm>["llm"], tasks: (() => Promise<unknown>)[]) => {
-    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: { method: "manual", pick: async () => null }, schedule: (t) => void tasks.push(t) }, { writeBullBear });
+    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: listPeerSource("manual", () => null), schedule: (t) => void tasks.push(t) }, { writeBullBear });
     if (o.status === "not_found" || o.status === "unsupported") throw new Error("unexpected");
     return o;
   };

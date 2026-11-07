@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PeerSource } from "@/lib/comps/peer-sources";
+import { listPeerSource, type PeerSource } from "@/lib/comps/peer-sources";
 import type { Db } from "@/lib/db/client";
 import { getTickerOverview, type OverviewDeps, type TickerOverview } from "@/lib/data/get-ticker-overview";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
@@ -14,7 +14,7 @@ afterAll(async () => {
 });
 
 /** These tests cover ingest freshness; comps scheduling has its own tests (comps.test.ts). */
-const noPeers: PeerSource = { method: "manual", pick: async () => null };
+const noPeers: PeerSource = listPeerSource("manual", () => null);
 
 function deps(now: Date = FIXED_NOW) {
   const tasks: (() => Promise<unknown>)[] = [];

@@ -1,4 +1,5 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { listPeerSource } from "@/lib/comps/peer-sources";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -366,7 +367,7 @@ describe("generating reasons", () => {
   it("the page shows at once with moves pending, then has the markers; other tabs don't spend", async () => {
     const { llm, requests } = client(explainFirst());
     const tasks: (() => Promise<unknown>)[] = [];
-    const base = { ...fixtureDeps(db, NOW), llm, peerSource: { method: "manual" as const, pick: async () => null }, schedule: (t: () => Promise<unknown>) => void tasks.push(t) };
+    const base = { ...fixtureDeps(db, NOW), llm, peerSource: listPeerSource("manual", () => null), schedule: (t: () => Promise<unknown>) => void tasks.push(t) };
 
     const other = await getTickerOverview("NVDA", base, {});
     expect(other.status !== "not_found" && other.status !== "unsupported" && other.priceMovesPending).toBe(false);
