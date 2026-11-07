@@ -22,6 +22,14 @@ export interface BusinessLine {
   description: string;
 }
 
+/** A direct competitor that can't be in the table because it doesn't file with the SEC. */
+export interface OtherCompetitor {
+  name: string;
+  /** Country, or "private". */
+  home: string;
+  reason: "foreign" | "private";
+}
+
 /** A business line as stored with a comp set: with the seats it was given, so a line too small for a peer can say so. */
 export type StoredBusinessLine = BusinessLine & { seats?: number };
 
@@ -31,6 +39,8 @@ export interface PeerSelection {
   chosenAt: string | null;
   /** Most revenue first. A plain list is one group with no line, and as many seats as picks. */
   groups: { line: BusinessLine | null; seats: number; candidates: PeerPick[] }[];
+  /** Named under the table. */
+  otherCompetitors: OtherCompetitor[];
 }
 
 /** The parts of a stored comp set a source needs to judge whether it's out of date. */
@@ -72,7 +82,7 @@ export function listPeerSource(method: PeerMethod, list: (subject: PeerSubject) 
     },
     async select(subject) {
       const picks = list(subject);
-      return picks ? { method, chosenAt: null, groups: [{ line: null, seats: picks.length, candidates: picks.map((p) => ({ ...p })) }] } : null;
+      return picks ? { method, chosenAt: null, groups: [{ line: null, seats: picks.length, candidates: picks.map((p) => ({ ...p })) }], otherCompetitors: [] } : null;
     },
   };
 }

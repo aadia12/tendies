@@ -208,6 +208,14 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   news: "Big moves",
 };
 
+/** "Also competes with Samsung Electronics (South Korea) and OpenAI (private), which don't report to the SEC, so they aren't in the table." */
+export function otherCompetitorsNote(others: { name: string; home: string }[]): string | null {
+  if (others.length === 0) return null;
+  const names = others.map((o) => `${o.name} (${o.home})`);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Also competes with ${list}, which ${others.length === 1 ? "doesn't" : "don't"} report to the SEC, so ${others.length === 1 ? "it isn't" : "they aren't"} in the table.`;
+}
+
 /** What a business line with no peer in the table says instead. */
 export const noPeerForLine = (line: { seats?: number }) =>
   line.seats === 0 ? "Too small a part of revenue for a peer of its own." : "No comparable U.S.-listed company found.";

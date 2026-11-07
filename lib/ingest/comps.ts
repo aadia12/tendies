@@ -99,7 +99,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
       db,
       {
         table: "comp_sets",
-        columns: ["ticker", "peers", "requested_peers", "method", "peer_details", "business_lines", "chosen_at"],
+        columns: ["ticker", "peers", "requested_peers", "method", "peer_details", "business_lines", "other_competitors", "chosen_at"],
         conflict: ["ticker"],
       },
       [[
@@ -109,6 +109,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
         selection.method,
         JSON.stringify(kept),
         JSON.stringify(selection.groups.flatMap((g) => (g.line ? [{ ...g.line, seats: g.seats }] : []))),
+        JSON.stringify(selection.otherCompetitors),
         selection.chosenAt ?? now().toISOString(),
       ]],
     );

@@ -124,6 +124,10 @@ const AAPL_PICK: PeerPickContent = {
       ],
     },
   ],
+  other_competitors: [
+    { name: "Samsung Electronics", home: "South Korea", reason: "foreign" },
+    { name: "Xiaomi", home: "China", reason: "foreign" },
+  ],
 };
 
 function fakeLlm(db: Db, opts: { now?: () => Date; reply?: string; budgetUsd?: number } = {}) {
@@ -189,6 +193,7 @@ describe("AI peer picker", () => {
     const set = (await readCompSet(db, "AAPL"))!;
     expect(set.method).toBe("llm");
     expect(set.chosen_at).toBe(pick!.generated_at);
+    expect(set.other_competitors.map((c) => c.name)).toEqual(["Samsung Electronics", "Xiaomi"]);
     expect(set.business_lines.map((l) => [l.name, l.sharePct, l.basis, l.seats])).toEqual([
       ["Phones", 60, "reported", 4],
       ["Services", 30, "estimated", 2],
@@ -207,6 +212,7 @@ describe("AI peer picker", () => {
     const md = reportToMarkdown((await readReport(db, "AAPL", FIXED_NOW))!);
     expect(md).toContain("**Phones, about 60% of revenue**\n- NVDA: why NVDA");
     expect(md).toContain("**Services, roughly 30% of revenue**\n- GPRE: why GPRE");
+    expect(md).toContain("Also competes with Samsung Electronics (South Korea) and Xiaomi (China), which don't report to the SEC, so they aren't in the table.");
     expect(md).toContain("*Peers chosen by AI from the company's latest annual report, matched to its mix of businesses, as of Oct 24, 2026.*");
   });
 

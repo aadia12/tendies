@@ -1,7 +1,7 @@
 import "server-only";
 import { loadCompsInputs } from "../comps/inputs";
 import { columnsFor, computeMultiples, summarize, type CompanyMultiples, type CompsKind, type MultipleKey } from "../comps/multiples";
-import type { PeerPick, PeerSource, StoredBusinessLine, StoredCompSet } from "../comps/peer-sources";
+import type { OtherCompetitor, PeerPick, PeerSource, StoredBusinessLine, StoredCompSet } from "../comps/peer-sources";
 import type { Queryable } from "../db/client";
 import { COMP_SET_MAX_AGE_MS, compsLockKey, peerNeedsPrice } from "../ingest/comps";
 import type { CompsAnalysis } from "../ingest/comps-analysis";
@@ -18,6 +18,8 @@ export interface CompsData {
   lines: StoredBusinessLine[];
   /** When the stored peers were chosen. */
   chosenAt: string | null;
+  /** Direct competitors that don't file with the SEC, named under the table. */
+  otherCompetitors: OtherCompetitor[];
   medians: Record<MultipleKey, number | null>;
   vsMedian: Partial<Record<MultipleKey, number | null>>;
   /** Oldest price date in the table, so the card never overstates freshness. */
@@ -38,11 +40,11 @@ export type CompsView =
   | { status: "error"; detail: string }
   | { status: "no_peer_set" };
 
-type CompSetRow = StoredCompSet & { peers: string[]; peer_details: PeerPick[]; business_lines: StoredBusinessLine[] };
+type CompSetRow = StoredCompSet & { peers: string[]; peer_details: PeerPick[]; business_lines: StoredBusinessLine[]; other_competitors: OtherCompetitor[] };
 
 export async function readCompSet(q: Queryable, ticker: string): Promise<CompSetRow | null> {
   const [row] = await q.query<CompSetRow>(
-    "select peers, requested_peers, method, peer_details, business_lines, chosen_at, updated_at from comp_sets where ticker = $1",
+    "select peers, requested_peers, method, peer_details, business_lines, other_competitors, chosen_at, updated_at from comp_sets where ticker = $1",
     [ticker],
   );
   return row ?? null;
@@ -84,6 +86,7 @@ export async function readComps(q: Queryable, ticker: string, targetName: string
     peers: peerRows,
     lines: customPeers ? [] : (stored?.business_lines ?? []),
     chosenAt: customPeers ? null : (stored?.chosen_at ?? null),
+    otherCompetitors: customPeers ? [] : (stored?.other_competitors ?? []),
     medians,
     vsMedian,
     asOf: dates[0] ?? null,

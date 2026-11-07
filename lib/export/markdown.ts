@@ -6,7 +6,7 @@ import { AI_DISCLAIMER } from "../disclaimer";
 import { keyMetricPeriods, keyMetricsFor, withMargins } from "../financials/periods";
 import type { BullBearArgument, BullBearSource } from "../llm/prompts/bull-bear";
 import { COLUMN_LABELS, compsCell, formatColumn } from "../ui/comps-columns";
-import { businessLineLabel, companyName, noPeerForLine, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
+import { businessLineLabel, companyName, noPeerForLine, otherCompetitorsNote, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
 
 const FILINGS_SHOWN = 15;
 const ANNUAL_YEARS_SHOWN = 4;
@@ -120,6 +120,8 @@ function compsSection(r: ReportData): string[] {
   ];
   const rows = [row(comps.target, true), ...comps.peers.map((p) => row(p, false)), ["Peer median", ...comps.columns.map((k) => formatColumn(k, comps.medians[k]))]];
   out.push(table(header, rows));
+  const others = otherCompetitorsNote(comps.otherCompetitors);
+  if (others) out.push(others);
   out.push(...whyThesePeers(comps));
   if (compsAnalysis) out.push("### Explanation", compsAnalysis.summary, `*AI explanation, as of ${formatDate(compsAnalysis.generatedAt)}.*`);
   out.push("*Figures cover the last twelve months. EV (enterprise value) is approximately market cap plus long-term debt, minus cash. EBITDA is operating income plus depreciation and amortization. NM means not meaningful, and — means not available.*");

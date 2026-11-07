@@ -41,7 +41,8 @@ async function latestPick(q: Queryable, ticker: string): Promise<StoredPick | nu
 
 /** Each line gets seats by revenue share, and its candidates in the AI's order. */
 export function selectionFromPick(content: PeerPickContent, chosenAt: string): PeerSelection {
-  const lines = cleanPeerPick(content).business_lines;
+  const clean = cleanPeerPick(content);
+  const lines = clean.business_lines;
   const seats = allocateSeats(lines.map((l) => l.revenue_share_pct), PEER_SEATS);
   return {
     method: "llm",
@@ -51,6 +52,7 @@ export function selectionFromPick(content: PeerPickContent, chosenAt: string): P
       seats: seats[i]!,
       candidates: l.peers.map((p) => ({ ticker: p.ticker, name: p.name, rationale: p.rationale, line: l.name })),
     })),
+    otherCompetitors: clean.other_competitors,
   };
 }
 
