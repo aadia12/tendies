@@ -1,7 +1,7 @@
 import "server-only";
 import { loadCompsInputs } from "../comps/inputs";
 import { columnsFor, computeMultiples, summarize, type CompanyMultiples, type CompsKind, type MultipleKey } from "../comps/multiples";
-import type { BusinessLine, PeerPick, PeerSource, StoredCompSet } from "../comps/peer-sources";
+import type { PeerPick, PeerSource, StoredBusinessLine, StoredCompSet } from "../comps/peer-sources";
 import type { Queryable } from "../db/client";
 import { COMP_SET_MAX_AGE_MS, compsLockKey, peerNeedsPrice } from "../ingest/comps";
 import type { CompsAnalysis } from "../ingest/comps-analysis";
@@ -15,7 +15,7 @@ export interface CompsData {
   target: CompanyMultiples;
   peers: (CompanyMultiples & { rationale: string; line: string | null })[];
   /** The business lines the AI matched peers to, most revenue first. Empty for hand-picked and custom sets. */
-  lines: BusinessLine[];
+  lines: StoredBusinessLine[];
   /** When the stored peers were chosen. */
   chosenAt: string | null;
   medians: Record<MultipleKey, number | null>;
@@ -38,7 +38,7 @@ export type CompsView =
   | { status: "error"; detail: string }
   | { status: "no_peer_set" };
 
-type CompSetRow = StoredCompSet & { peers: string[]; peer_details: PeerPick[]; business_lines: BusinessLine[] };
+type CompSetRow = StoredCompSet & { peers: string[]; peer_details: PeerPick[]; business_lines: StoredBusinessLine[] };
 
 export async function readCompSet(q: Queryable, ticker: string): Promise<CompSetRow | null> {
   const [row] = await q.query<CompSetRow>(

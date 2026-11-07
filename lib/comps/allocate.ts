@@ -1,12 +1,12 @@
-/** A business line with at least this share of revenue always gets a peer. */
-export const MIN_SHARE_FOR_SEAT_PCT = 10;
+/** A business line with at least this share of revenue always gets a peer, if there are seats enough. */
+export const MIN_SHARE_FOR_SEAT_PCT = 5;
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 /**
- * Shares out a comp set's seats by revenue share (largest remainder). Every line with at least 10%
+ * Shares out a comp set's seats by revenue share (largest remainder). Every line with at least 5%
  * of revenue gets a seat; smaller lines only get one if seats are left over.
- * E.g. shares [55, 20, 15, 10] over 6 seats -> [3, 1, 1, 1].
+ * E.g. shares [55, 30, 8, 7] over 6 seats -> [3, 1, 1, 1].
  */
 export function allocateSeats(shares: number[], seats: number): number[] {
   if (seats <= 0 || shares.length === 0) return shares.map(() => 0);

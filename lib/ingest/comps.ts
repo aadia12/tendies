@@ -108,7 +108,7 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
         requested.filter((p) => !retryable.has(p)),
         selection.method,
         JSON.stringify(kept),
-        JSON.stringify(selection.groups.flatMap((g) => (g.line ? [g.line] : []))),
+        JSON.stringify(selection.groups.flatMap((g) => (g.line ? [{ ...g.line, seats: g.seats }] : []))),
         selection.chosenAt ?? now().toISOString(),
       ]],
     );

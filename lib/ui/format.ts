@@ -208,6 +208,10 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   news: "Big moves",
 };
 
+/** What a business line with no peer in the table says instead. */
+export const noPeerForLine = (line: { seats?: number }) =>
+  line.seats === 0 ? "Too small a part of revenue for a peer of its own." : "No comparable U.S.-listed company found.";
+
 /** "Starlink internet, about 55% of revenue". An estimated split says "roughly". */
 export function businessLineLabel(line: { name: string; sharePct: number; basis: "reported" | "estimated" }): string {
   const share = line.sharePct < 1 ? "under 1%" : `${Math.round(line.sharePct)}%`;

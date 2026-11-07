@@ -5,7 +5,7 @@ import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { businessLineLabel, formatDate, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { businessLineLabel, formatDate, noPeerForLine, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -42,7 +42,7 @@ function WhyThesePeers({ data }: { data: CompsData }) {
                     <span className="font-semibold text-ink">{p.ticker}</span> · {p.rationale}
                   </li>
                 ))}
-              {line && peers.length === 0 && <li className="text-xs text-muted">No comparable U.S.-listed company found.</li>}
+              {line && peers.length === 0 && <li className="text-xs text-muted">{noPeerForLine(line)}</li>}
             </ul>
           </div>
         ))}

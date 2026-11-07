@@ -22,6 +22,9 @@ export interface BusinessLine {
   description: string;
 }
 
+/** A business line as stored with a comp set: with the seats it was given, so a line too small for a peer can say so. */
+export type StoredBusinessLine = BusinessLine & { seats?: number };
+
 export interface PeerSelection {
   method: PeerMethod;
   /** When these peers were chosen; null means now. */

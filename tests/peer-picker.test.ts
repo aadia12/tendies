@@ -18,8 +18,9 @@ import { createTestDb } from "./helpers/test-db";
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("allocateSeats", () => {
-  it("shares seats by revenue, with a seat for every line of at least 10%", () => {
+  it("shares seats by revenue, with a seat for every line of at least 5%", () => {
     expect(allocateSeats([55, 20, 15, 10], 6)).toEqual([3, 1, 1, 1]);
+    expect(allocateSeats([55, 30, 8, 7], 6)).toEqual([3, 1, 1, 1]);
     expect(allocateSeats([60, 30, 10], 6)).toEqual([3, 2, 1]);
   });
 
@@ -27,8 +28,8 @@ describe("allocateSeats", () => {
     expect(allocateSeats([100], PEER_SEATS)).toEqual([6]);
   });
 
-  it("lines under 10% only get seats that are left over", () => {
-    expect(allocateSeats([90, 5, 5], 6)).toEqual([6, 0, 0]);
+  it("lines under 5% only get seats that are left over, and the smallest give way when seats run short", () => {
+    expect(allocateSeats([96, 3, 1], 6)).toEqual([6, 0, 0]);
     expect(allocateSeats([85, 10, 5], 6)).toEqual([5, 1, 0]);
   });
 
@@ -187,10 +188,10 @@ describe("AI peer picker", () => {
     const set = (await readCompSet(db, "AAPL"))!;
     expect(set.method).toBe("llm");
     expect(set.chosen_at).toBe(pick!.generated_at);
-    expect(set.business_lines.map((l) => [l.name, l.sharePct, l.basis])).toEqual([
-      ["Phones", 60, "reported"],
-      ["Services", 30, "estimated"],
-      ["Wearables", 10, "reported"],
+    expect(set.business_lines.map((l) => [l.name, l.sharePct, l.basis, l.seats])).toEqual([
+      ["Phones", 60, "reported", 3],
+      ["Services", 30, "estimated", 2],
+      ["Wearables", 10, "reported", 1],
     ]);
     expect(set.peer_details.map((p) => [p.ticker, p.line])).toEqual([["NVDA", "Phones"], ["GPRE", "Services"], ["SPCX", "Wearables"]]);
   });
