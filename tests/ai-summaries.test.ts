@@ -217,7 +217,10 @@ describe("comps analysis", () => {
     const { llm, requests } = fakeLlm(db);
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("generated");
     expect(requests[0]).toMatchObject({ tier: "deep" });
-    expect(JSON.parse(requests[0]!.prompt)).toMatchObject({ company: { ticker: "AAPL" }, peers: [{ ticker: "NVDA", why_a_peer: "why NVDA" }, {}, {}] });
+    const sent = JSON.parse(requests[0]!.prompt);
+    expect(sent).toMatchObject({ ticker: "AAPL", lead_measure: { name: expect.any(String) }, comparisons: expect.any(Array) });
+    // About the company only: no peer-by-peer figures to explain it away with.
+    expect(requests[0]!.prompt).not.toContain("NVDA");
     expect(await readCompsAnalysis(db, "AAPL")).toMatchObject({ summary: expect.stringContaining("premium") });
 
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("skipped");

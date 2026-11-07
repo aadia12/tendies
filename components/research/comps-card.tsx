@@ -1,27 +1,22 @@
 import Link from "next/link";
 import { CompsTable } from "@/components/research/comps-table";
 import { Card } from "@/components/ui/card";
+import { leadMeasures } from "@/lib/comps/lead-measure";
 import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { businessLineLabel, formatDate, noPeerForLine, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
-/** Plain (non-AI) comparison to the peer median, e.g. "AAPL trades at a 99% premium to the peer median P/E." */
+/** Plain (non-AI) comparison to the peer median on the measure that matters most, e.g. "AAPL trades at a 99% premium to these peers on price-to-earnings." */
 function comparison(data: CompsData): string | null {
-  const key: MultipleKey = data.kind === "bank" ? "pb" : "pe";
-  const others: MultipleKey[] = data.kind === "bank" ? ["pe"] : ["evEbitda", "evSales"];
-  for (const k of [key, ...others]) {
-    const diff = data.vsMedian[k];
-    const t = data.target[k];
-    const m = data.medians[k];
-    if (diff == null || t == null || m == null) continue;
-    const word = diff >= 0 ? "premium" : "discount";
-    return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to these peers on ${PLAIN_NAMES[k] ?? COLUMN_LABELS[k].label} (${formatMultiple(t)} vs. ${formatMultiple(m)}).`;
-  }
-  return null;
+  const k = leadMeasures(data).keys[0];
+  if (!k) return null;
+  const diff = data.vsMedian[k]!;
+  const word = diff >= 0 ? "premium" : "discount";
+  return `${data.target.ticker} trades at a ${formatPercent(Math.abs(diff))} ${word} to these peers on ${PLAIN_NAMES[k] ?? COLUMN_LABELS[k].label} (${formatMultiple(data.target[k]!)} vs. ${formatMultiple(data.medians[k]!)}).`;
 }
 
 /** Peers grouped under the business line they stand in for, or one plain list for a hand-picked set. */
@@ -66,6 +61,8 @@ function CompsBody({ data, analysis, customizeHref }: { data: CompsData; analysi
   return (
     <div>
       <CompsTable data={data} />
+
+      {otherCompetitorsNote(data.otherCompetitors) && <p className="mt-3 text-xs text-body">{otherCompetitorsNote(data.otherCompetitors)}</p>}
 
       {data.peers.some((p) => p.rationale) && <WhyThesePeers data={data} />}
 
