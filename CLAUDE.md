@@ -30,7 +30,8 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
 - The UI should be clean and minimal: lots of whitespace, a restrained neutral palette with one accent color, and clear type hierarchy. Use thin 1px borders instead of shadows. The one exception is green and red on the big-move chart arrows and the volatility and beta sliders.
 - Every data card shows an "as of" date.
 - Every AI output and every export ends with this disclaimer: "For research purposes only. Not investment advice."
-- Long/short points go under "Bull (long) arguments" and "Bear (short) arguments" headers, as bullets with a short bold intro. They're arguments investors make, never recommendations, and any claim that isn't established fact names who makes it.
+- Long/short points go under "Bull (long) arguments" and "Bear (short) arguments" headers, as bullets with a short bold intro. They're arguments investors make, never recommendations. State each as the argument itself, with its source linked and dated. Name who holds a view only when they're notable (well-known investors and short sellers such as Michael Burry, recognized industry experts, the company, regulators), never an ordinary analyst. Allegations always name who makes them and are never stated as fact.
+- Never show analyst price targets or buy/sell ratings, in bull and bear arguments or in big-move reasons. Tendies gives retail investors tools for their own research, not recommendations.
 
 ## Architecture rules
 

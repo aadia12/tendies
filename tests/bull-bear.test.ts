@@ -7,7 +7,7 @@ import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, joinResearchBlocks, type LlmTransport, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { costMicros } from "@/lib/llm/config";
-import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
+import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, mentionsRecommendation, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
@@ -359,4 +359,25 @@ describe("on the page", () => {
     await generateBullBear("GPRE", company("Green Plains"), { db, llm, now: () => FIXED_NOW });
     expect((await overview(false, llm, [])).bullBear.status).toBe("ready");
   });
+});
+
+describe("no price targets or ratings", () => {
+  it.each([
+    "UBS raised its target to $400 and keeps a Buy rating.",
+    "Barclays has a $245 target, among the lowest.",
+    "Analysts such as Oppenheimer and Stephens, who both raised targets to $20, rate it Outperform.",
+    "Evercore sees a bull case of $500 a share.",
+    "PhillipCapital, a former bear, upgraded to Buy.",
+    "Argus Research changed its rating to Buy that morning and set a $160 target.",
+    "Shares jumped after UBS raised its price target.",
+  ])("drops: %s", (text) => expect(mentionsRecommendation(text)).toBe(true));
+
+  it.each([
+    "Moody's downgraded its debt rating after the loss.",
+    "Quarterly earnings were $0.35 per share.",
+    "The company targets $40 billion of capacity by 2027.",
+    "Apple guided gross margin to 45%-46%, below what analysts expected.",
+    "Short sellers Michael Burry and Jim Chanos say Nvidia funds customers who then buy its chips.",
+    "Shares jumped after Argus Research turned positive on the stock.",
+  ])("keeps: %s", (text) => expect(mentionsRecommendation(text)).toBe(false));
 });
