@@ -151,6 +151,15 @@ const contentWords = (sentence: string) => (sentence.toLowerCase().match(/[a-z0-
  * Removes sentences that restate an earlier one, which the model tends to add so a citation has
  * somewhere to attach (the citation stays with the argument), then applies the sentence ceiling.
  */
+/** The model sometimes ends a point by repeating its label after the last sentence ("... imports. China market erosion"). */
+export function withoutLabelEcho(point: string, label: string): string {
+  const text = point.trimEnd();
+  const echo = label.trim();
+  if (!echo || !text.toLowerCase().endsWith(echo.toLowerCase())) return point;
+  const before = text.slice(0, text.length - echo.length).trimEnd();
+  return /[.!?)"”]$/.test(before) ? before : point;
+}
+
 export function shortenPoint(point: string): string {
   const kept: string[] = [];
   for (const sentence of point.split(SENTENCE_BREAK)) {

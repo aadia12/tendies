@@ -15,6 +15,7 @@ import {
   parseBullBear,
   shortenPoint,
   supportedArguments,
+  withoutLabelEcho,
   type BullBearContent,
 } from "../llm/prompts/bull-bear";
 import { compsAnalysisInput } from "../llm/prompts/comps";
@@ -54,7 +55,7 @@ export async function readBullBear(q: Queryable, ticker: string): Promise<BullBe
   const row = await latestStored(q, ticker);
   if (!row) return null;
   const { coverage, bulls, bears } = row.content_json;
-  const tidy = (list: BullBearContent["bulls"]) => list.map((a) => ({ ...a, point: shortenPoint(a.point) }));
+  const tidy = (list: BullBearContent["bulls"]) => list.map((a) => ({ ...a, point: shortenPoint(withoutLabelEcho(a.point, a.label)) }));
   return { coverage, bulls: tidy(bulls), bears: tidy(bears), generatedAt: row.generated_at };
 }
 

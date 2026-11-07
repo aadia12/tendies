@@ -7,7 +7,7 @@ import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, joinResearchBlocks, type LlmTransport, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { costMicros } from "@/lib/llm/config";
-import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, mentionsRecommendation, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
+import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, mentionsRecommendation, pageDate, parseBullBear, shortenPoint, supportedArguments, withoutLabelEcho, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
@@ -380,4 +380,13 @@ describe("no price targets or ratings", () => {
     "Short sellers Michael Burry and Jim Chanos say Nvidia funds customers who then buy its chips.",
     "Shares jumped after Argus Research turned positive on the stock.",
   ])("keeps: %s", (text) => expect(mentionsRecommendation(text)).toBe(false));
+});
+
+describe("withoutLabelEcho", () => {
+  it("drops a label repeated after the last sentence", () => {
+    expect(withoutLabelEcho("Beijing is also holding up H200 imports. China market erosion", "China market erosion")).toBe("Beijing is also holding up H200 imports.");
+  });
+  it("keeps a point that merely ends with the same words inside a sentence", () => {
+    expect(withoutLabelEcho("Investors worry about customer concentration", "Customer concentration")).toBe("Investors worry about customer concentration");
+  });
 });
