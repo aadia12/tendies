@@ -120,6 +120,7 @@ const AAPL_PICK: PeerPickContent = {
       description: "Watches and earbuds.",
       peers: [
         { ticker: "AAPL", name: "Apple", rationale: "itself" },
+        { ticker: "NVDA", name: "NVIDIA Corp", rationale: "named for a second line" },
         { ticker: "SPCX", name: "Space Exploration Technologies", rationale: "why SPCX" },
       ],
     },
@@ -200,6 +201,8 @@ describe("AI peer picker", () => {
       ["Wearables", 10, "reported", 1],
     ]);
     expect(set.peer_details.map((p) => [p.ticker, p.line])).toEqual([["NVDA", "Phones"], ["GPRE", "Services"], ["SPCX", "Wearables"]]);
+    // Named for two lines: listed once, and the second line points back to it.
+    expect(set.peer_details[0]!.alsoLines).toEqual(["Wearables"]);
   });
 
   it("the comps table carries the lines for the page and export", async () => {
@@ -212,6 +215,7 @@ describe("AI peer picker", () => {
     const md = reportToMarkdown((await readReport(db, "AAPL", FIXED_NOW))!);
     expect(md).toContain("**Phones, about 60% of revenue**\n- NVDA: why NVDA");
     expect(md).toContain("**Services, roughly 30% of revenue**\n- GPRE: why GPRE");
+    expect(md).toContain("- SPCX: why SPCX\n- NVDA, listed above.");
     expect(md).toContain("Also competes with Samsung Electronics (South Korea) and Xiaomi (China), which don't report to the SEC, so they aren't in the table.");
     expect(md).toContain("*Peers chosen by AI from the company's latest annual report, matched to its mix of businesses, as of Oct 24, 2026.*");
   });

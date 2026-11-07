@@ -68,17 +68,22 @@ export async function buildComps(rawTicker: string, deps: CompsDeps): Promise<Bu
     // 1. Peers: dedupe, drop self, light-ingest (= validate) each, until every seat is filled.
     const requested: string[] = [];
     const seen = new Set<string>([ticker]);
+    const accepted = new Map<string, PeerPick>();
     const accept = async (pick: PeerPick): Promise<boolean> => {
       const peer = normalizeTicker(pick.ticker);
       requested.push(peer);
       if (seen.has(peer)) {
         if (peer === ticker) dropped.push({ ticker: peer, reason: "the company itself" });
+        // Named again for another line: listed once, under its first line, and pointed to from this one.
+        const first = accepted.get(peer);
+        if (first && pick.line && pick.line !== first.line && !first.alsoLines?.includes(pick.line)) first.alsoLines = [...(first.alsoLines ?? []), pick.line];
         return false;
       }
       seen.add(peer);
       let reason = previous.has(peer) ? "rejected on the previous build" : await ensurePeerIngested(db, peer, deps, now());
       if (!reason && selection.method === "llm") reason = await nameMismatch(db, peer, pick.name);
       if (reason) dropped.push({ ticker: peer, reason });
+      else accepted.set(peer, pick);
       return !reason;
     };
     const chosen = await fillSeats(

@@ -6,7 +6,7 @@ import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { alsoListedNote, businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -21,12 +21,19 @@ function comparison(data: CompsData): string | null {
 
 /** Peers grouped under the business line they stand in for, or one plain list for a hand-picked set. */
 function WhyThesePeers({ data }: { data: CompsData }) {
-  const groups = data.lines.length > 0 ? data.lines.map((line) => ({ line, peers: data.peers.filter((p) => p.line === line.name) })) : [{ line: null, peers: data.peers }];
+  const groups =
+    data.lines.length > 0
+      ? data.lines.map((line) => ({
+          line,
+          peers: data.peers.filter((p) => p.line === line.name),
+          also: data.peers.filter((p) => p.alsoLines.includes(line.name)).map((p) => p.ticker),
+        }))
+      : [{ line: null, peers: data.peers, also: [] }];
   return (
     <details className="mt-4 text-sm">
       <summary className="cursor-pointer text-xs font-medium text-body hover:text-ink">Why these peers</summary>
       <div className="mt-2 space-y-3">
-        {groups.map(({ line, peers }) => (
+        {groups.map(({ line, peers, also }) => (
           <div key={line?.name ?? "peers"}>
             {line && <p className="text-xs font-medium text-ink">{businessLineLabel(line)}</p>}
             <ul className="mt-1 space-y-1.5">
@@ -37,7 +44,8 @@ function WhyThesePeers({ data }: { data: CompsData }) {
                     <span className="font-semibold text-ink">{p.ticker}</span> · {p.rationale}
                   </li>
                 ))}
-              {line && peers.length === 0 && <li className="text-xs text-muted">{noPeerForLine(line)}</li>}
+              {also.length > 0 && <li className="text-xs text-body">{alsoListedNote(also)}</li>}
+              {line && peers.length === 0 && also.length === 0 && <li className="text-xs text-muted">{noPeerForLine(line)}</li>}
             </ul>
           </div>
         ))}

@@ -13,7 +13,7 @@ export interface CompsData {
   kind: CompsKind;
   columns: readonly MultipleKey[];
   target: CompanyMultiples;
-  peers: (CompanyMultiples & { rationale: string; line: string | null })[];
+  peers: (CompanyMultiples & { rationale: string; line: string | null; alsoLines: string[] })[];
   /** The business lines the AI matched peers to, most revenue first. Empty for hand-picked and custom sets. */
   lines: StoredBusinessLine[];
   /** When the stored peers were chosen. */
@@ -73,6 +73,7 @@ export async function readComps(q: Queryable, ticker: string, targetName: string
     ...computeMultiples(inputs.get(p)!, kind),
     rationale: details.find((d) => d.ticker === p)?.rationale ?? "",
     line: details.find((d) => d.ticker === p)?.line ?? null,
+    alsoLines: details.find((d) => d.ticker === p)?.alsoLines ?? [],
   }));
   const { medians, vsMedian } = summarize(target, peerRows, kind);
   const dates = [target, ...peerRows].map((r) => r.priceDate).filter((d): d is string => !!d).sort();

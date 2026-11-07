@@ -6,7 +6,7 @@ import { AI_DISCLAIMER } from "../disclaimer";
 import { keyMetricPeriods, keyMetricsFor, withMargins } from "../financials/periods";
 import type { BullBearArgument, BullBearSource } from "../llm/prompts/bull-bear";
 import { COLUMN_LABELS, compsCell, formatColumn } from "../ui/comps-columns";
-import { businessLineLabel, companyName, noPeerForLine, otherCompetitorsNote, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
+import { alsoListedNote, businessLineLabel, companyName, noPeerForLine, otherCompetitorsNote, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
 
 const FILINGS_SHOWN = 15;
 const ANNUAL_YEARS_SHOWN = 4;
@@ -103,7 +103,8 @@ function whyThesePeers(comps: CompsData): string[] {
   if (comps.lines.length === 0) return ["### Why these peers", comps.peers.filter((p) => p.rationale).map(reason).join("\n")];
   const groups = comps.lines.map((line) => {
     const peers = comps.peers.filter((p) => p.line === line.name && p.rationale);
-    return [`**${businessLineLabel(line)}**`, peers.length > 0 ? peers.map(reason).join("\n") : `- ${noPeerForLine(line)}`].join("\n");
+    const also = alsoListedNote(comps.peers.filter((p) => p.alsoLines.includes(line.name)).map((p) => p.ticker));
+    return [`**${businessLineLabel(line)}**`, [...peers.map(reason), ...(also ? [`- ${also}`] : [])].join("\n") || `- ${noPeerForLine(line)}`].join("\n");
   });
   const when = comps.chosenAt ? `, as of ${formatDate(comps.chosenAt)}` : "";
   return ["### Why these peers", ...groups, `*Peers chosen by AI from the company's latest annual report, matched to its mix of businesses${when}.*`];

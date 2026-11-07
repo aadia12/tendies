@@ -12,6 +12,8 @@ export interface PeerPick {
   rationale: string;
   /** The business line this peer stands in for (AI picks only). */
   line?: string;
+  /** Other lines the AI also named this peer for. It's listed once, so those lines point back to it. */
+  alsoLines?: string[];
 }
 
 export const MANUAL_PEER_SETS: Readonly<Record<string, readonly PeerPick[]>> = {

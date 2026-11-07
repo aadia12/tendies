@@ -18,7 +18,7 @@ function table(target: CompanyMultiples, peers: CompanyMultiples[], kind: CompsK
   const { medians, vsMedian } = summarize(target, peers, kind);
   return {
     method: "llm", updatedAt: "2026-10-24T00:00:00Z", kind, columns: columnsFor(kind), target,
-    peers: peers.map((p) => ({ ...p, rationale: "", line: null })), lines: [], chosenAt: null, otherCompetitors: [],
+    peers: peers.map((p) => ({ ...p, rationale: "", line: null, alsoLines: [] })), lines: [], chosenAt: null, otherCompetitors: [],
     medians, vsMedian, asOf: "2026-10-23",
   };
 }

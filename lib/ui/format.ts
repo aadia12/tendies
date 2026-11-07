@@ -216,6 +216,13 @@ export function otherCompetitorsNote(others: { name: string; home: string }[]): 
   return `Also competes with ${list}, which ${others.length === 1 ? "doesn't" : "don't"} report to the SEC, so ${others.length === 1 ? "it isn't" : "they aren't"} in the table.`;
 }
 
+/** A line whose peers are already listed under a bigger line: "AMD and Intel, listed above." */
+export function alsoListedNote(tickers: string[]): string | null {
+  if (tickers.length === 0) return null;
+  const list = tickers.length === 1 ? tickers[0] : `${tickers.slice(0, -1).join(", ")} and ${tickers.at(-1)}`;
+  return `${list}, listed above.`;
+}
+
 /** What a business line with no peer in the table says instead. */
 export const noPeerForLine = (line: { seats?: number }) =>
   line.seats === 0 ? "Too small a part of revenue for a peer of its own." : "No comparable U.S.-listed company found.";
