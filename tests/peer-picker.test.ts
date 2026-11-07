@@ -21,11 +21,12 @@ describe("allocateSeats", () => {
   it("shares seats by revenue, with a seat for every line of at least 5%", () => {
     expect(allocateSeats([55, 20, 15, 10], 6)).toEqual([3, 1, 1, 1]);
     expect(allocateSeats([55, 30, 8, 7], 6)).toEqual([3, 1, 1, 1]);
+    expect(allocateSeats([55, 30, 8, 7], PEER_SEATS)).toEqual([3, 2, 1, 1]);
     expect(allocateSeats([60, 30, 10], 6)).toEqual([3, 2, 1]);
   });
 
   it("one business gets every seat", () => {
-    expect(allocateSeats([100], PEER_SEATS)).toEqual([6]);
+    expect(allocateSeats([100], PEER_SEATS)).toEqual([7]);
   });
 
   it("lines under 5% only get seats that are left over, and the smallest give way when seats run short", () => {
@@ -189,7 +190,7 @@ describe("AI peer picker", () => {
     expect(set.method).toBe("llm");
     expect(set.chosen_at).toBe(pick!.generated_at);
     expect(set.business_lines.map((l) => [l.name, l.sharePct, l.basis, l.seats])).toEqual([
-      ["Phones", 60, "reported", 3],
+      ["Phones", 60, "reported", 4],
       ["Services", 30, "estimated", 2],
       ["Wearables", 10, "reported", 1],
     ]);

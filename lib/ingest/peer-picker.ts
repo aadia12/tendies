@@ -15,7 +15,7 @@ const log = logger("peer-picker");
 
 const PURPOSE = "peers";
 /** Peers in an AI comp set, shared out across business lines by revenue. */
-export const PEER_SEATS = 6;
+export const PEER_SEATS = 7;
 /** Roughly what a pick costs, reserved against the monthly budget. */
 const PICK_RESERVE_USD = 0.06;
 
