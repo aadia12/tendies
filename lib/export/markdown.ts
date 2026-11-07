@@ -1,11 +1,12 @@
 import type { CompanyMultiples } from "../comps/multiples";
+import type { CompsData } from "../data/comps";
 import type { ReportData } from "../data/report";
 import type { PeriodValues } from "../data/read-overview";
 import { AI_DISCLAIMER } from "../disclaimer";
 import { keyMetricPeriods, keyMetricsFor, withMargins } from "../financials/periods";
 import type { BullBearArgument, BullBearSource } from "../llm/prompts/bull-bear";
 import { COLUMN_LABELS, compsCell, formatColumn } from "../ui/comps-columns";
-import { companyName, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
+import { businessLineLabel, companyName, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
 
 const FILINGS_SHOWN = 15;
 const ANNUAL_YEARS_SHOWN = 4;
@@ -95,6 +96,19 @@ function keyMetricsSection(r: ReportData): string[] {
   return out;
 }
 
+/** Grouped by business line for an AI set, as on the page. */
+function whyThesePeers(comps: CompsData): string[] {
+  const reason = (p: CompsData["peers"][number]) => `- ${p.ticker}: ${p.rationale}`;
+  if (!comps.peers.some((p) => p.rationale)) return [];
+  if (comps.lines.length === 0) return ["### Why these peers", comps.peers.filter((p) => p.rationale).map(reason).join("\n")];
+  const groups = comps.lines.map((line) => {
+    const peers = comps.peers.filter((p) => p.line === line.name && p.rationale);
+    return [`**${businessLineLabel(line)}**`, peers.length > 0 ? peers.map(reason).join("\n") : "- No comparable U.S.-listed company found."].join("\n");
+  });
+  const when = comps.chosenAt ? `, as of ${formatDate(comps.chosenAt)}` : "";
+  return ["### Why these peers", ...groups, `*Peers chosen by AI from the company's latest annual report, matched to its mix of businesses${when}.*`];
+}
+
 function compsSection(r: ReportData): string[] {
   const { comps, compsAnalysis } = r;
   if (!comps) return ["## Comps", "We haven't chosen peers for this company yet."];
@@ -106,8 +120,7 @@ function compsSection(r: ReportData): string[] {
   ];
   const rows = [row(comps.target, true), ...comps.peers.map((p) => row(p, false)), ["Peer median", ...comps.columns.map((k) => formatColumn(k, comps.medians[k]))]];
   out.push(table(header, rows));
-  const why = comps.peers.filter((p) => p.rationale);
-  if (why.length > 0) out.push("### Why these peers", why.map((p) => `- ${p.ticker}: ${p.rationale}`).join("\n"));
+  out.push(...whyThesePeers(comps));
   if (compsAnalysis) out.push("### Explanation", compsAnalysis.summary, `*AI explanation, as of ${formatDate(compsAnalysis.generatedAt)}.*`);
   out.push("*Figures cover the last twelve months. EV (enterprise value) is approximately market cap plus long-term debt, minus cash. EBITDA is operating income plus depreciation and amortization. NM means not meaningful, and — means not available.*");
   return out;

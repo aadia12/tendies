@@ -10,7 +10,7 @@ const PURPOSE = "business_model";
 
 export const aboutLockKey = (ticker: string) => `ai-about:${ticker}`;
 
-interface AboutSource {
+export interface BusinessSource {
   form: string;
   business: string;
   mdna: string | null;
@@ -44,7 +44,8 @@ export async function revenueFigures(q: Queryable, ticker: string): Promise<Reve
   return [...pick("annual"), ...pick("quarter")];
 }
 
-async function aboutSource(q: Queryable, ticker: string): Promise<AboutSource | null> {
+/** The latest 10-K (or S-1/424B4) business section start and revenue-mix excerpt, plus revenue figures. */
+export async function readBusinessSource(q: Queryable, ticker: string): Promise<BusinessSource | null> {
   const [row] = await q.query<{ form: string; business: string; mdna: string | null }>(
     `select f.form, left(s.text, $2) as business,
             (select m.text from filing_sections m
@@ -67,7 +68,7 @@ export async function readAboutSummary(q: Queryable, ticker: string): Promise<{ 
 
 /** Due when there's none yet, the prompt changed, or a new 10-K or 10-Q changed the source or revenue figures. */
 export async function aboutSummaryDue(q: Queryable, ticker: string, now: Date): Promise<boolean> {
-  const source = await aboutSource(q, ticker);
+  const source = await readBusinessSource(q, ticker);
   if (!source) return false;
   if (await failedRecently(q, { purpose: PURPOSE, ticker }, now)) return false;
   const [prev] = await q.query<{ input_hash: string; prompt_version: string }>(
@@ -81,7 +82,7 @@ export async function generateAboutSummary(ticker: string, companyName: string, 
   const now = deps.now ?? (() => new Date());
   const { db } = deps;
   if (!(await aboutSummaryDue(db, ticker, now()))) return "skipped";
-  const source = await aboutSource(db, ticker);
+  const source = await readBusinessSource(db, ticker);
   if (!source || !(await claimIngest(db, aboutLockKey(ticker), now()))) return "skipped";
   try {
     const result = await deps.llm.generate({

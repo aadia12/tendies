@@ -207,3 +207,9 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   press_release: "Press release",
   news: "Big moves",
 };
+
+/** "Starlink internet, about 55% of revenue". An estimated split says "roughly". */
+export function businessLineLabel(line: { name: string; sharePct: number; basis: "reported" | "estimated" }): string {
+  const share = line.sharePct < 1 ? "under 1%" : `${Math.round(line.sharePct)}%`;
+  return `${line.name}, ${line.basis === "estimated" ? "roughly" : "about"} ${share} of revenue`;
+}

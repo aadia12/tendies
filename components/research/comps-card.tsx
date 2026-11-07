@@ -5,7 +5,7 @@ import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { formatDate, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { businessLineLabel, formatDate, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -24,6 +24,40 @@ function comparison(data: CompsData): string | null {
   return null;
 }
 
+/** Peers grouped under the business line they stand in for, or one plain list for a hand-picked set. */
+function WhyThesePeers({ data }: { data: CompsData }) {
+  const groups = data.lines.length > 0 ? data.lines.map((line) => ({ line, peers: data.peers.filter((p) => p.line === line.name) })) : [{ line: null, peers: data.peers }];
+  return (
+    <details className="mt-4 text-sm">
+      <summary className="cursor-pointer text-xs font-medium text-body hover:text-ink">Why these peers</summary>
+      <div className="mt-2 space-y-3">
+        {groups.map(({ line, peers }) => (
+          <div key={line?.name ?? "peers"}>
+            {line && <p className="text-xs font-medium text-ink">{businessLineLabel(line)}</p>}
+            <ul className="mt-1 space-y-1.5">
+              {peers
+                .filter((p) => p.rationale)
+                .map((p) => (
+                  <li key={p.ticker} className="text-xs text-body">
+                    <span className="font-semibold text-ink">{p.ticker}</span> · {p.rationale}
+                  </li>
+                ))}
+              {line && peers.length === 0 && <li className="text-xs text-muted">No comparable U.S.-listed company found.</li>}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function chosenBy(data: CompsData): string {
+  if (data.method === "custom") return "Peers you chose.";
+  if (data.method === "manual") return "Peers chosen by Tendies.";
+  const when = data.chosenAt ? `, as of ${formatDate(data.chosenAt)}` : "";
+  return `Peers chosen by AI from the company's latest annual report, matched to its mix of businesses${when}. ${AI_DISCLAIMER}`;
+}
+
 function CompsBody({ data, analysis, customizeHref }: { data: CompsData; analysis: CompsAnalysisView; customizeHref?: string }) {
   const anyApprox = [data.target, ...data.peers].some((r) => r.marketCap != null && r.notes.includes("shares_approx"));
   const anyNoPrice = [data.target, ...data.peers].some((r) => r.price == null);
@@ -33,26 +67,13 @@ function CompsBody({ data, analysis, customizeHref }: { data: CompsData; analysi
     <div>
       <CompsTable data={data} />
 
-      {data.peers.some((p) => p.rationale) && (
-        <details className="mt-4 text-sm">
-          <summary className="cursor-pointer text-xs font-medium text-body hover:text-ink">Why these peers</summary>
-          <ul className="mt-2 space-y-1.5">
-            {data.peers
-              .filter((p) => p.rationale)
-              .map((p) => (
-                <li key={p.ticker} className="text-xs text-body">
-                  <span className="font-semibold text-ink">{p.ticker}</span> · {p.rationale}
-                </li>
-              ))}
-          </ul>
-        </details>
-      )}
+      {data.peers.some((p) => p.rationale) && <WhyThesePeers data={data} />}
 
       <CompsAnalysisBlock view={analysis} fallback={comparison(data)} />
 
       <div className="mt-4 space-y-1 text-xs text-muted">
         <p>
-          {data.method === "custom" ? "Peers you chose." : data.method === "manual" ? "Peers chosen by Tendies." : "Peers chosen by AI."} All are U.S. companies that
+          {chosenBy(data)} All are U.S. companies that
           file with the SEC. Figures cover the last twelve months and use end-of-day prices. EV (enterprise value) is the approximate worth of the whole business:
           market cap plus long-term debt, minus cash. EBITDA is operating income plus depreciation and amortization. NM means not meaningful, — means not available.
           {anyApprox && " * Market cap is approximate."}
