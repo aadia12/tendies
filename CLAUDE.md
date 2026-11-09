@@ -68,13 +68,14 @@ ANTHROPIC_API_KEY=
 LLM_LIVE=false
 LLM_MONTHLY_BUDGET_USD=2
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 DATABASE_URL=
 DEBUG_ROUTES=false
 ```
 
-- `DATABASE_URL` is the Supabase Postgres connection string (transaction pooler) used by server code. When it's unset in local dev, the app uses PGlite in `.data/pglite`, migrated automatically.
+- `DATABASE_URL` is the Supabase Postgres connection string (transaction pooler) used by server code. When it's unset in local dev, the app uses PGlite in `.data/pglite`, migrated automatically. Apply new migrations to Supabase with `pnpm db:migrate`.
+- Only one process may open `.data/pglite` at a time. Stop `pnpm dev` before any script that opens it.
 - `MARKETSTACK_HISTORY_DAYS` sets the first price backfill. The free tier allows 365.
 - `LLM_LIVE=true` allows live Claude calls. Tests never make them. `LLM_MONTHLY_BUDGET_USD` is a hard cap checked against the `llm_calls` ledger before each call.
 - `DEBUG_ROUTES=true` enables `/api/debug/*` in production. It is always on in dev.
