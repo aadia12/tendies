@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PeerPick, PeerSource } from "@/lib/comps/peer-sources";
+import { listPeerSource, type PeerPick, type PeerSource } from "@/lib/comps/peer-sources";
 import type { Db } from "@/lib/db/client";
 import { compsNeedsBuild, readComps } from "@/lib/data/comps";
 import { getTickerOverview } from "@/lib/data/get-ticker-overview";
@@ -14,7 +14,7 @@ import { countRows, createTestDb, snapshotTables } from "./helpers/test-db";
  * tickers plus deliberately bad picks. Real comp sets are covered in comps.test.ts.
  */
 const pick = (ticker: string): PeerPick => ({ ticker, name: `${ticker} Co`, rationale: `why ${ticker}` });
-const testSource = (tickers: string[]): PeerSource => ({ method: "manual", pick: async (s) => (s.ticker === "AAPL" ? tickers.map(pick) : null) });
+const testSource = (tickers: string[]): PeerSource => listPeerSource("manual", (s) => (s.ticker === "AAPL" ? tickers.map(pick) : null));
 const SOURCE = testSource(["NVDA", "GPRE", "CDLR", "ZZZZZ", "AAPL", "JPM", "nvda"]);
 
 /** Latest-price batch served from each ticker's own /eod fixture (no _latest.json needed). */

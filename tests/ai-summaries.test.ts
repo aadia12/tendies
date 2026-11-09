@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { listPeerSource } from "@/lib/comps/peer-sources";
 import type { Db } from "@/lib/db/client";
 import { readComps, type CompsData } from "@/lib/data/comps";
 import { getTickerOverview } from "@/lib/data/get-ticker-overview";
@@ -204,7 +205,7 @@ describe("comps analysis", () => {
   let comps: CompsData;
 
   beforeAll(async () => {
-    await buildComps("AAPL", { ...fixtureDeps(db), peerSource: { method: "manual", pick: async () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) } });
+    await buildComps("AAPL", { ...fixtureDeps(db), peerSource: listPeerSource("manual", () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` }))) });
     comps = (await readComps(db, "AAPL", COMPANY.name, COMPANY.isBank))!;
   });
   beforeEach(async () => {
@@ -216,7 +217,10 @@ describe("comps analysis", () => {
     const { llm, requests } = fakeLlm(db);
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("generated");
     expect(requests[0]).toMatchObject({ tier: "deep" });
-    expect(JSON.parse(requests[0]!.prompt)).toMatchObject({ company: { ticker: "AAPL" }, peers: [{ ticker: "NVDA", why_a_peer: "why NVDA" }, {}, {}] });
+    const sent = JSON.parse(requests[0]!.prompt);
+    expect(sent).toMatchObject({ ticker: "AAPL", lead_measure: { name: expect.any(String) }, comparisons: expect.any(Array) });
+    // About the company only: no peer-by-peer figures to explain it away with.
+    expect(requests[0]!.prompt).not.toContain("NVDA");
     expect(await readCompsAnalysis(db, "AAPL")).toMatchObject({ summary: expect.stringContaining("premium") });
 
     expect(await generateCompsAnalysis("AAPL", COMPANY, { db, llm, now: () => FIXED_NOW })).toBe("skipped");
@@ -262,7 +266,7 @@ describe("comps analysis", () => {
 
   it("a page poll during a running build doesn't write an analysis from mid-build figures", async () => {
     const { llm, requests } = fakeLlm(db);
-    const source = { method: "manual" as const, pick: async () => ["NVDA", "GPRE"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) }; // differs from the stored set, so a build is due
+    const source = listPeerSource("manual", () => ["NVDA", "GPRE"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` }))); // differs from the stored set, so a build is due
     const tasks: (() => Promise<unknown>)[] = [];
     await claimIngest(db, compsLockKey("AAPL"), FIXED_NOW); // another request's build is running
     try {
@@ -277,7 +281,7 @@ describe("comps analysis", () => {
   it("waits for the ticker's own refresh before writing, so a new filing can't cause a second call", async () => {
     const stale = new Date(FIXED_NOW.getTime() + 3 * DAY); // past the 24-hour filings threshold
     const { llm, requests } = fakeLlm(db, () => stale);
-    const source = { method: "manual" as const, pick: async () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) };
+    const source = listPeerSource("manual", () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })));
     const tasks: (() => Promise<unknown>)[] = [];
     const overview = await getTickerOverview("AAPL", { ...fixtureDeps(db, stale), peerSource: source, llm, schedule: (t) => void tasks.push(t) });
     expect(overview.status).toBe("stale-refreshing");
@@ -296,7 +300,7 @@ describe("comps analysis", () => {
 
   it("the page shows pending, then the analysis, and never builds it with AI off", async () => {
     const { llm, requests } = fakeLlm(db);
-    const source = { method: "manual" as const, pick: async () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })) };
+    const source = listPeerSource("manual", () => ["NVDA", "GPRE", "JPM"].map((t) => ({ ticker: t, name: t, rationale: `why ${t}` })));
     const tasks: (() => Promise<unknown>)[] = [];
     const base = { ...fixtureDeps(db), peerSource: source, schedule: (t: () => Promise<unknown>) => void tasks.push(t) };
 

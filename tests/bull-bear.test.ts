@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { listPeerSource } from "@/lib/comps/peer-sources";
 import { getTickerOverview } from "@/lib/data/get-ticker-overview";
 import type { Db } from "@/lib/db/client";
 import { bullBearDue, generateBullBear, readBullBear } from "@/lib/ingest/bull-bear";
@@ -6,7 +7,7 @@ import { ingestTicker } from "@/lib/ingest/ingest-ticker";
 import { usdToMicros } from "@/lib/llm/budget";
 import { createLlmClient, joinResearchBlocks, type LlmTransport, type ResearchReply, type ResearchRequest, type ResearchTransport } from "@/lib/llm/client";
 import { costMicros } from "@/lib/llm/config";
-import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, pageDate, parseBullBear, shortenPoint, supportedArguments, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
+import { BLOCKED_DOMAINS, BULL_BEAR_PROMPT_VERSION, mentionsRecommendation, pageDate, parseBullBear, shortenPoint, supportedArguments, withoutLabelEcho, type BullBearArgument } from "@/lib/llm/prompts/bull-bear";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
@@ -274,7 +275,7 @@ describe("near the monthly budget", () => {
     const researchTransport: ResearchTransport = async () => reply();
     const llm = createLlmClient({ db, transport: null, researchTransport, budgetMicros: usdToMicros(0.01), now: () => FIXED_NOW });
     const tasks: (() => Promise<unknown>)[] = [];
-    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: { method: "manual", pick: async () => null }, schedule: (t) => void tasks.push(t) }, { writeBullBear: true });
+    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: listPeerSource("manual", () => null), schedule: (t) => void tasks.push(t) }, { writeBullBear: true });
     if (o.status === "not_found" || o.status === "unsupported") throw new Error("unexpected");
     expect(o.bullBear.status).toBe("unavailable");
     expect(o.aboutAi.status).toBe("unavailable");
@@ -319,7 +320,7 @@ describe("when it refreshes", () => {
 
 describe("on the page", () => {
   const overview = async (writeBullBear: boolean, llm: ReturnType<typeof fakeLlm>["llm"], tasks: (() => Promise<unknown>)[]) => {
-    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: { method: "manual", pick: async () => null }, schedule: (t) => void tasks.push(t) }, { writeBullBear });
+    const o = await getTickerOverview("GPRE", { ...fixtureDeps(db), llm, peerSource: listPeerSource("manual", () => null), schedule: (t) => void tasks.push(t) }, { writeBullBear });
     if (o.status === "not_found" || o.status === "unsupported") throw new Error("unexpected");
     return o;
   };
@@ -357,5 +358,35 @@ describe("on the page", () => {
     const { llm } = fakeLlm();
     await generateBullBear("GPRE", company("Green Plains"), { db, llm, now: () => FIXED_NOW });
     expect((await overview(false, llm, [])).bullBear.status).toBe("ready");
+  });
+});
+
+describe("no price targets or ratings", () => {
+  it.each([
+    "UBS raised its target to $400 and keeps a Buy rating.",
+    "Barclays has a $245 target, among the lowest.",
+    "Analysts such as Oppenheimer and Stephens, who both raised targets to $20, rate it Outperform.",
+    "Evercore sees a bull case of $500 a share.",
+    "PhillipCapital, a former bear, upgraded to Buy.",
+    "Argus Research changed its rating to Buy that morning and set a $160 target.",
+    "Shares jumped after UBS raised its price target.",
+  ])("drops: %s", (text) => expect(mentionsRecommendation(text)).toBe(true));
+
+  it.each([
+    "Moody's downgraded its debt rating after the loss.",
+    "Quarterly earnings were $0.35 per share.",
+    "The company targets $40 billion of capacity by 2027.",
+    "Apple guided gross margin to 45%-46%, below what analysts expected.",
+    "Short sellers Michael Burry and Jim Chanos say Nvidia funds customers who then buy its chips.",
+    "Shares jumped after Argus Research turned positive on the stock.",
+  ])("keeps: %s", (text) => expect(mentionsRecommendation(text)).toBe(false));
+});
+
+describe("withoutLabelEcho", () => {
+  it("drops a label repeated after the last sentence", () => {
+    expect(withoutLabelEcho("Beijing is also holding up H200 imports. China market erosion", "China market erosion")).toBe("Beijing is also holding up H200 imports.");
+  });
+  it("keeps a point that merely ends with the same words inside a sentence", () => {
+    expect(withoutLabelEcho("Investors worry about customer concentration", "Customer concentration")).toBe("Investors worry about customer concentration");
   });
 });

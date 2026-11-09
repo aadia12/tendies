@@ -42,6 +42,9 @@ import {
 import { EVENT_TYPE_LABELS, formatDate, formatPrice } from "@/lib/ui/format";
 import { THEME } from "@/lib/ui/theme";
 
+/** Fits inside a card, within the margins of both Letter and A4 paper. */
+const PRINT_CHART_WIDTH = 630;
+
 export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]; events: EventItem[]; movesLoading?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -111,8 +114,22 @@ export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]
       else setHover(null);
     });
 
+    // Paper is narrower than the screen. Resizing the chart loses its view and doesn't always come
+    // back, so printing zooms the finished drawing instead, keeping the range the reader chose.
+    const beforePrint = () => {
+      const [width, height] = [el.clientWidth, el.clientHeight];
+      Object.assign(el.style, { width: `${width}px`, height: `${height}px`, zoom: String(Math.min(1, PRINT_CHART_WIDTH / width)) });
+    };
+    const afterPrint = () => {
+      Object.assign(el.style, { width: "", height: "", zoom: "" });
+    };
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
+
     chartRef.current = chart;
     return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
       chart.remove();
       chartRef.current = null;
       markersRef.current = null;
@@ -146,7 +163,7 @@ export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <ToggleGroup
           label="Chart range"
           options={CHART_RANGES.map((r) => ({ value: r, label: r }))}
@@ -170,12 +187,12 @@ export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]
         <div ref={containerRef} className="h-72 w-full sm:h-80" />
       </div>
 
-      <div className="mt-3 border-t border-line pt-3">
+      <div className="mt-3 border-t border-line pt-3 print:border-t-0 print:pt-0">
         {selected && selectedEvents.length > 0 ? (
           <div>
             <div className="mb-2 flex items-center justify-between">
               <p className="text-xs font-medium uppercase tracking-wide text-muted">{formatDate(selected)}</p>
-              <button type="button" onClick={() => setSelected(null)} className="text-xs text-muted hover:text-ink">
+              <button type="button" onClick={() => setSelected(null)} className="text-xs text-muted hover:text-ink print:hidden">
                 Close
               </button>
             </div>
@@ -200,7 +217,7 @@ export function PriceChart({ bars, events, movesLoading = false }: { bars: Bar[]
             </ul>
           </div>
         ) : (
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted print:hidden">
             Click a marker for an AI summary of what happened. <span className="text-accent">E</span> earnings · ■ 8-K · <span style={{ color: THEME.up }}>↑</span>
             <span style={{ color: THEME.down }}>↓</span> big moves · ▲ 10-K / 10-Q · ● insider.
             {movesLoading && " Looking for news behind this stock's biggest moves…"}

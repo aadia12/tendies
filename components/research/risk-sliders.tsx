@@ -1,5 +1,5 @@
 import type { RiskMeasures } from "@/lib/financials/risk";
-import { formatPercent } from "@/lib/ui/format";
+import { formatPercent, oneDecimal } from "@/lib/ui/format";
 import { THEME } from "@/lib/ui/theme";
 
 /** Green at the calm end, red at the jumpy end. These show how much a stock moves, not whether it's good. */
@@ -65,7 +65,7 @@ export function RiskSliders({ risk, loadingMarket }: { risk: RiskMeasures; loadi
     <div>
       <div className="grid gap-8 md:grid-cols-2">
         <Slider label="Volatility" value={volatility} display={formatPercent(volatility)} scale={VOLATILITY_SCALE} explain={volatilityExplain} market={marketVolatility} marketLabel="Market" />
-        <Slider label="Beta" value={beta} display={beta == null ? "—" : beta.toFixed(2)} scale={BETA_SCALE} explain={betaExplain} market={1} marketLabel="Market" />
+        <Slider label="Beta" value={beta} display={beta == null ? "—" : oneDecimal(beta)} scale={BETA_SCALE} explain={betaExplain} market={1} marketLabel="Market" />
       </div>
       <p className="mt-4 text-xs text-muted">
         From daily closing prices over the past year or since listing. &ldquo;Market&rdquo; is SPY, an ETF that tracks the S&amp;P 500. Sites using longer periods will show different numbers. How a stock moved in the past may not match how it moves in the future.

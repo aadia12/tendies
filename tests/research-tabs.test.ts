@@ -14,7 +14,7 @@ import { createLlmClient, type LlmRequest, type LlmTransport } from "@/lib/llm/c
 import { mdnaExcerpt, type RevenuePeriod } from "@/lib/llm/prompts/about";
 import { MAX_BUSINESS_METRICS, verifiedMetrics, type BusinessMetric } from "@/lib/llm/prompts/business-metrics";
 import { nextSort, sortCompanies } from "@/lib/ui/comps-columns";
-import { companyName, formatMetric } from "@/lib/ui/format";
+import { companyName, formatChange, formatMetric, formatMoney, formatPerShare, oneDecimal, tidyNumbers } from "@/lib/ui/format";
 import { FIXED_NOW, fixtureDeps } from "./helpers/deps";
 import { countRows, createTestDb } from "./helpers/test-db";
 
@@ -106,6 +106,11 @@ describe("margins and periods", () => {
   it("tidies all-caps SEC names and leaves mixed-case ones alone", () => {
     expect(companyName("MICROSOFT CORP")).toBe("Microsoft Corp");
     expect(companyName("Apple Inc.")).toBe("Apple Inc.");
+    expect(companyName("AMD")).toBe("AMD");
+    expect(companyName("HP INC")).toBe("HP Inc");
+    expect(companyName("AT&T INC")).toBe("AT&T Inc");
+    expect(companyName("3M CO")).toBe("3M Co");
+    expect(companyName("JPMORGAN CHASE & CO")).toBe("Jpmorgan Chase & Co");
   });
 });
 
@@ -327,5 +332,30 @@ describe("business metrics", () => {
 
     expect(await generateBusinessMetrics("GPRE", "Green Plains", deps)).toBe("skipped");
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe("one decimal throughout", () => {
+  it("AI text: long decimals, percentages, and big millions", () => {
+    expect(tidyNumbers("operating margin (33% vs. 5.45%) and growth (15.1% vs. 8.14%)")).toBe("operating margin (33% vs. 5.5%) and growth (15.1% vs. 8.1%)");
+    expect(tidyNumbers("enterprise value to EBITDA (4.62 vs. 6.12)")).toBe("enterprise value to EBITDA (4.6 vs. 6.1)");
+    expect(tidyNumbers("Services brought in $123,301 million in FY2026")).toBe("Services brought in $123.3 billion in FY2026");
+    expect(tidyNumbers("a market value of $1.84 trillion")).toBe("a market value of $1.8 trillion");
+    expect(tidyNumbers("price-to-book (2.51 vs. 1.95)")).toBe("price-to-book (2.5 vs. 2.0)");
+  });
+
+  it("keeps cents on dollar amounts, small millions, and plain numbers", () => {
+    for (const text of ["earnings of $0.35 a share", "a $450 million charge", "33 launches in Q3 FY26", "about 10.3 million subscribers", "$5.2 billion"]) {
+      expect(tidyNumbers(text)).toBe(text);
+    }
+  });
+
+  it("formatters", () => {
+    expect(formatMoney(1.2e9)).toBe("$1.2B");
+    expect(formatMoney(5.084e12)).toBe("$5.1T");
+    expect(formatChange(210.96, 212.21).pct).toBe("−0.6%");
+    expect(formatChange(210.96, 212.21).abs).toBe("−1.25");
+    expect(formatPerShare(0.35)).toBe("$0.35");
+    expect(oneDecimal(1.89)).toBe("1.9");
   });
 });

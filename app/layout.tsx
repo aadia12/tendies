@@ -12,7 +12,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en">
       <body className="flex min-h-screen flex-col font-sans antialiased">
-        <div className="border-b border-line">
+        <div className="border-b border-line print:hidden">
           <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
             <Link href="/" className="text-sm font-semibold tracking-tight text-ink">
               Tendies

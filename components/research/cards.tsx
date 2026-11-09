@@ -1,7 +1,7 @@
 import type { AboutAiView } from "@/lib/data/get-ticker-overview";
 import type { OverviewData } from "@/lib/data/read-overview";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
-import { companyName, formatChange, formatDate, formatMoney, formatPerShare, formatPrice, periodLabel } from "@/lib/ui/format";
+import { companyName, formatChange, formatDate, formatMoney, formatPerShare, formatPrice, periodLabel, tidyNumbers } from "@/lib/ui/format";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -41,7 +41,7 @@ export function CompanyHeader({ data, refreshing }: { data: OverviewData; refres
           )}
           <div className="text-xs text-muted">
             Close {formatDate(last.date)}
-            {refreshing && " · refreshing in background"}
+            {refreshing && <span className="print:hidden"> · refreshing in background</span>}
           </div>
         </div>
       )}
@@ -115,7 +115,7 @@ export function AboutCompany({ about, ai }: { about: OverviewData["about"]; ai: 
     return (
       <div>
         <div className="space-y-3 text-sm leading-relaxed text-ink">
-          {ai.description.split("\n\n").map((p, i) => (
+          {tidyNumbers(ai.description).split("\n\n").map((p, i) => (
             <p key={i}>{p}</p>
           ))}
         </div>

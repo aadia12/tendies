@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import type { EventSummary as Summary, EventSummaryResult } from "@/lib/ingest/event-summary";
-import { formatDate } from "@/lib/ui/format";
+import { formatDate, tidyNumbers } from "@/lib/ui/format";
 
 const BUSY_RETRY_MS = 3000;
 const MAX_BUSY_RETRIES = 10;
@@ -44,8 +44,8 @@ export function EventSummary({ eventId, initial }: { eventId: string; initial: S
   const { summary } = state;
   return (
     <div className="mt-2 border-l border-line pl-3">
-      <p className="text-sm font-medium text-ink">{summary.headline}</p>
-      <p className="mt-1 text-sm text-body">{summary.summary}</p>
+      <p className="text-sm font-medium text-ink">{tidyNumbers(summary.headline)}</p>
+      <p className="mt-1 text-sm text-body">{tidyNumbers(summary.summary)}</p>
       <p className="mt-2 text-xs text-muted">
         AI summary of the filing, as of {formatDate(summary.generatedAt)}.
         {summary.partial && " The filing is long, so this covers only its first part."} {AI_DISCLAIMER}

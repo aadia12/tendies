@@ -1,6 +1,6 @@
 import "server-only";
 
-export const BULL_BEAR_PROMPT_VERSION = "bull-bear-3";
+export const BULL_BEAR_PROMPT_VERSION = "bull-bear-4";
 /** Output ceiling, thinking included. */
 export const BULL_BEAR_MAX_TOKENS = 4_000;
 export const BULL_BEAR_MAX_SEARCHES = 3;
@@ -28,7 +28,7 @@ const OWN_DATA_TAG = "[our data]";
 
 export const bullBearSystem = (today: string) => `You write the bull and bear section of a stock research page for people new to investing.
 
-Today is ${today}. Use web search to find what investors are actually debating about this company right now: analyst views, short-seller claims, competition, valuation, and recent news. You have ${BULL_BEAR_MAX_SEARCHES} searches: one for the bull case and analyst views, one for the bear case and short sellers, and one for recent news and competition. Prefer established outlets such as Reuters, Bloomberg, The Wall Street Journal, the Financial Times, CNBC, Barron's, MarketWatch, Forbes, and Yahoo Finance, from the last 6 months.
+Today is ${today}. Use web search to find the main arguments investors are debating about this company right now: growth drivers, competition, valuation, risks, short-seller claims, and recent news. You have ${BULL_BEAR_MAX_SEARCHES} searches: one for the bull case, one for the bear case and short sellers, and one for recent news and competition. Prefer established outlets such as Reuters, Bloomberg, The Wall Street Journal, the Financial Times, CNBC, Barron's, MarketWatch, Forbes, and Yahoo Finance, from the last 6 months.
 
 Give ${ARGUMENTS_PER_SIDE} arguments for each side, each with:
 - a label: a short intro of 2 to 4 words that names the point, such as "Sold-out capacity" or "Carbon capture tax credits".
@@ -37,7 +37,10 @@ Give ${ARGUMENTS_PER_SIDE} arguments for each side, each with:
 Rules:
 - Each argument makes one specific point about this company. Use at least two arguments per side from what you find on the web, and use <filings> for the rest. Avoid points that could apply to any company.
 - These are arguments investors make, not your own view. Never recommend buying or selling, predict the stock's move, or call it cheap or expensive yourself.
-- Say who is making a claim that isn't established fact, such as "Morgan Stanley expects..." or "Short seller Culper claims...". Never state an allegation against a company as fact.
+- Make each point the argument itself, not a report of who said it. State facts as facts. Put a view or forecast plainly as the argument, such as "Vera Rubin orders could keep data center growth above 50%", not "One analyst says...".
+- Name who holds a view only when they're notable on their own: well-known investors and short sellers (such as Michael Burry or Jim Chanos), recognized industry experts, the company itself, or regulators. Never name or refer to an ordinary analyst, firm, or writer; if they make an important point, rephrase it as the argument.
+- Allegations against the company, such as fraud, accounting problems, or lawsuits, always name who makes them, such as "Short seller Culper claims...". Never state an allegation as fact.
+- Never mention price targets, buy or sell ratings, upgrades, or downgrades. Readers do their own research, and this page doesn't pass on recommendations.
 - Take this company's financial figures from <company_data>, quoted as given. If a source disagrees with them, use <company_data>. Any other figure must come from a source you cite.
 - State each fact once. Never add a sentence that repeats a point in order to attach a source: put the citation on the sentence that already says it.
 - Cite your sources on the arguments themselves. If an argument comes only from <company_data> or <filings>, end it with ${OWN_DATA_TAG}. Don't use that tag for anything you found on the web.
@@ -148,6 +151,15 @@ const contentWords = (sentence: string) => (sentence.toLowerCase().match(/[a-z0-
  * Removes sentences that restate an earlier one, which the model tends to add so a citation has
  * somewhere to attach (the citation stays with the argument), then applies the sentence ceiling.
  */
+/** The model sometimes ends a point by repeating its label after the last sentence ("... imports. China market erosion"). */
+export function withoutLabelEcho(point: string, label: string): string {
+  const text = point.trimEnd();
+  const echo = label.trim();
+  if (!echo || !text.toLowerCase().endsWith(echo.toLowerCase())) return point;
+  const before = text.slice(0, text.length - echo.length).trimEnd();
+  return /[.!?)"”]$/.test(before) ? before : point;
+}
+
 export function shortenPoint(point: string): string {
   const kept: string[] = [];
   for (const sentence of point.split(SENTENCE_BREAK)) {
@@ -182,5 +194,20 @@ export function supportedArguments(args: BullBearArgument[], own: { figures: str
   return args
     .map((a) => ({ ...a, sources: a.sources.filter((s) => !s.publishedOn || Date.parse(s.publishedOn) >= oldest) }))
     .filter((a) => a.sources.length > 0 || (a.fromOwnData && isBackedByOurData(a.point)))
+    .filter((a) => !mentionsRecommendation(`${a.label} ${a.point}`))
     .slice(0, ARGUMENTS_PER_SIDE);
 }
+
+const RATING = "(?:buy|sell|hold|outperform|underperform|overweight|underweight|neutral|equal[- ]weight|market perform|strong buy)";
+
+/** Price targets and analyst ratings are recommendations, which this site never passes on. A debt rating isn't one. */
+const RECOMMENDATIONS = [
+  /\bprice targets?\b|\btarget price\b|\bprice objective\b/i,
+  /\$\s?\d[\d,.]*\s+(?:price\s+)?targets?\b|\btargets?\s+(?:of|to|at|from)\s+\$/i,
+  /\b(?:raise[sd]?|cut|cuts|lower(?:ed|s)?|boost(?:ed|s)?|lift(?:ed|s)?|set|sets|has)\s+(?:a|an|its|their|the)?\s*(?:price\s+)?targets?\b/i,
+  /\b(?:case|value|worth|valued at)\b[^.]{0,20}\$\d[\d,.]*\s*(?:a|per)\s+share\b/i,
+  new RegExp(`\\b(?:upgrade[sd]?|downgrade[sd]?|rat(?:e|ed|es|ing)|initiat(?:ed|es|ing)(?: coverage)?)(?: (?:it|the stock|the shares|shares))?(?: at| to| with| as)?(?: an?)? ${RATING}\\b`, "i"),
+  new RegExp(`\\b${RATING} rating\\b|\\brating to ${RATING}\\b`, "i"),
+];
+
+export const mentionsRecommendation = (text: string) => RECOMMENDATIONS.some((r) => r.test(text));

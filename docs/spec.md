@@ -42,8 +42,8 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | Data | v1 source | Cost | Later upgrade |
 | --- | --- | --- | --- |
 | Financial statements | EDGAR XBRL companyfacts | $0 | Intrinio normalized fundamentals, if tag mapping becomes a time sink |
-| Comps peer set | EDGAR SIC code + LLM-suggested peers, cached. Until the Claude API is connected, hand-picked sets (`method = 'manual'`, `lib/comps/manual-peers.ts`) for the test tickers. Peers must be U.S.-listed 10-K filers | $0 | Vendor peer lists |
-| Comps multiples (P/E, EV/Sales) | Computed on read: your price feed × EDGAR shares and financials. Peers' latest closes come from one `/eod/latest` call (one metered request per peer) per comp set | $0 extra | — |
+| Comps peer set | AI-picked (`method = 'llm'`, Sonnet, no web search), stored as a `peers` summary. From the latest 10-K (or S-1) it lists the business lines with their revenue shares, then up to 4 peers per line ranked by industry, then U.S. listing, then size (about 0.1-10x market cap). 7 seats are shared out by revenue, and every line with at least 5% of revenue gets one, so a multi-business company gets peers for each part. A company may stand in for two lines but is listed once. Peers are direct competitors first (same kind of product, same customers), then near fits from the same industry. Every peer must be a U.S.-listed 10-K filer whose EDGAR name matches the AI's. Direct competitors that don't file with the SEC (foreign or private, such as Samsung) are named under the table (`comp_sets.other_competitors`). Hand-picked sets (`method = 'manual'`, `lib/comps/manual-peers.ts`) for the test tickers when AI is off or over budget | About $0.03 per ticker per 10-K, plus one Marketstack request per new peer | Vendor peer lists |
+| Comps multiples (P/E, EV/Sales) | Computed on read: your price feed × EDGAR shares and financials. The AI explanation leads with the measure that matters most, chosen in code: price-to-book for banks; EV/EBITDA (or EV/Sales) when the company's P/E is very high or not meaningful, a third of peers' are, or margins are thin; otherwise P/E. It gets the company's figures against the peer median, labeled similar, higher, or far higher, and no peer-by-peer figures. Peers' latest closes come from one `/eod/latest` call (one metered request per peer) per comp set | $0 extra | — |
 | Earnings dates (past) | EDGAR 8-K Item 2.02 filing date | $0 | — |
 | Earnings dates (next) | Estimated from past cadence, labeled "est." | $0 | Vendor earnings calendar |
 | Earnings content | 8-K Exhibit 99.1 press release, AI-summarized | $0 | Licensed transcripts |
@@ -51,9 +51,9 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | Analyst estimates | Not in v1 | — | Vendor consensus data |
 | Bank comps (e.g. JPM) | P/E, P/B, ROE instead of EV multiples. "Revenue" falls back to total net revenue | $0 | — |
 | Business model text | 10-K Items 1 and 7, fed to the LLM. Recent IPOs with no 10-K use the S-1 | LLM cost only | — |
-| Reasons for big price moves | Claude's web search (Haiku, up to 4 searches), kept only with a source dated around the move | About $0.04 per ticker | Licensed news feed |
+| Reasons for big price moves | Claude's web search (Haiku, up to 4 searches), kept only with a source dated around the move. An analyst's change of view can be a reason, but never with its price target or rating; saved reasons that mention one are hidden on read | About $0.04 per ticker | Licensed news feed |
 | Beta and volatility | Calculated on read from stored closes and SPY, an ETF tracking the S&P 500 (index data needs a paid plan) | 1 Marketstack request per weekly refresh | Longer history on a paid plan |
-| Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Claude's web search (3 searches), each source linked and dated | About $0.15 per ticker | Licensed news and transcripts |
+| Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Claude's web search (3 searches), each source linked and dated. Each is stated as the argument itself; only notable people (such as Michael Burry), the company, or regulators are named, and allegations are always attributed. Arguments that mention price targets or buy/sell ratings are dropped | About $0.15 per ticker | Licensed news and transcripts |
 
 ## Research page tabs
 
@@ -114,8 +114,8 @@ The tables fall into two groups: shared market data, cached once per ticker for 
 | `metric_map` | `source_tag` | `metric` (normalized name, e.g. `revenue`), `priority` | Normalizing XBRL tags |
 | `events` | `id` | `ticker`, `date`, `type` (`earnings`, `8k`, `periodic_filing`, `insider`, `press_release`, `news`), `title`, `source_url`, `accession_no`, `summary_id` | Chart markers, alerts |
 | `earnings` | `ticker`, `fiscal_year`, `fiscal_period` | `report_date`, `is_estimated_date`, `release_accession`, `revenue`, `eps_diluted`, `summary_id` | Chart, earnings card |
-| `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name + rationale per peer), `method` (`sic`, `llm`, `manual`), `updated_at` | Comps table |
-| `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`, `key_metrics`, `price_moves`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
+| `comp_sets` | `ticker` | `peers[]`, `requested_peers[]` (the source's list before validation dropped any), `peer_details` (jsonb: name, rationale, and business line per peer), `business_lines` (jsonb: name, revenue share, reported or estimated, description), `method` (`sic`, `llm`, `manual`), `chosen_at` (when the peers were chosen), `updated_at` | Comps table |
+| `ai_summaries` | `id` | `ticker`, `kind` (`business_model`, `long_short`, `earnings`, `event`, `comps`, `key_metrics`, `price_moves`, `peers`), `content_json`, `input_hash`, `model`, `prompt_version`, `generated_at`, `expires_at` | AI cards, export |
 | `refresh_log` | `source`, `key` | `last_fetched_at`, `status`, `etag`, `error` | Cache scheduler |
 | `ticker_directory` | `ticker` | `cik`, `name`, `search_name`, `position` (place in the SEC's list, roughly largest first) | Search by company name or ticker |
 | `benchmark_bars` | `symbol`, `date` | `close`, `adj_close`, `source` | Beta and volatility |
@@ -137,7 +137,7 @@ The tables fall into two groups: shared market data, cached once per ticker for 
 - `input_hash` on `ai_summaries` is a hash of the source data fed to the LLM. If the hash hasn't changed at refresh time, skip regeneration. That saves most weekly LLM spend on quiet tickers.
 - `prompt_version` lets you regenerate every summary after you improve a prompt, without guessing which rows are stale.
 - A user's balance is `SUM(credit_ledger.delta)`. Never store it as a mutable number, so billing disputes have an audit trail.
-- Export reads only from these tables, so the Markdown export always matches what the user saw.
+- Export reads only from these tables, so the export always matches what the user saw. Readers can copy or download Markdown, which summarizes prices rather than listing every daily close, or save a PDF through the browser's print window, using a print layout of the Overview.
 
 ## Refresh rules and cache policy
 
@@ -151,7 +151,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | Financial facts | Never on a timer | New 10-K, 10-Q, or amendment | — |
 | Earnings record | Never on a timer | New 8-K with Item 2.02 | — |
 | Next earnings date (est.) | Never on a timer | Recomputed after each earnings record | — |
-| Comp set (peers) | Quarterly | New 10-K | 90 days |
+| Comp set (peers) | Quarterly | New 10-K or S-1 (the AI pick's `input_hash` covers the filing text only, so prices and 10-Qs don't trigger a re-pick). A rebuild within 90 days reuses the stored pick | 90 days |
 | Comps multiples | Recomputed on every read from stored prices and facts (no LLM); peers' closes refreshed by one `/eod/latest` call (one metered request per peer) | New financial facts | 1 trading day |
 | AI: comps explanation | Weekly, only if `input_hash` changed. Written for the stored peer set only, not a reader's custom peers | New 10-K or 10-Q in peer set | 7 days |
 | AI: business metrics (units, customers, stores) | Never on a timer. Each value must appear in a quote from the filing or it's dropped | New 10-K or 10-Q | — |
@@ -202,7 +202,7 @@ One analysis = unlocking one ticker for one user, and an unlock is permanent. Th
 - [ ] **Free-tier unlocks after data refreshes.** Recommended: free users keep seeing refreshed data on their 5 tickers. The shared cache makes that nearly free, and it keeps them coming back.
 - [ ] **XBRL tag mapping.** Budget a few days to build `metric_map` for about 30 core metrics, and test it on 50 diverse tickers. Inconsistent tags are where free fundamentals cost you time instead of money.
 - [x] **v1 scope: U.S. domestic filers** (10-K/10-Q), including recent IPOs that only have an S-1 and a few 10-Qs. Out of scope until v2: foreign filers and ADRs (20-F, 6-K, IFRS, ADS ratios; CDLR is the planned test case), ETFs, and funds. Searching an out-of-scope ticker shows a "not supported yet" message and costs no credit.
-- [ ] **Compliance wording.** Frame long/short points as arguments investors make, add a not-investment-advice disclaimer to every report and export, and have a lawyer review it before launch. Include AI-gathered web claims in that review: citation display, and allegations by short sellers about named companies.
+- [ ] **Compliance wording.** Frame long/short points as arguments investors make, never show analyst price targets or ratings, add a not-investment-advice disclaimer to every report and export, and have a lawyer review it before launch. Include AI-gathered web claims in that review: citation display, and allegations by short sellers about named companies.
 - [ ] **News gap.** Filing-driven events cover earnings and material announcements but not media coverage or analyst moves. Revisit a licensed news feed once subscription revenue covers it.
 - [ ] **LLM cost per cold start.** Measure the actual cost of the 3–4 calls on a few tickers, and confirm it stays well under $0.25, your subscription revenue per analysis.
 

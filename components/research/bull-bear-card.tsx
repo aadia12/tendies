@@ -2,7 +2,7 @@ import { Card } from "@/components/ui/card";
 import type { BullBearView } from "@/lib/data/get-ticker-overview";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import type { BullBearArgument, BullBearSource } from "@/lib/llm/prompts/bull-bear";
-import { formatDate } from "@/lib/ui/format";
+import { formatDate, tidyNumbers } from "@/lib/ui/format";
 
 function sourceName(url: string): string {
   try {
@@ -28,7 +28,7 @@ function ArgumentList({ title, items }: { title: string; items: BullBearArgument
       <ul className="mt-3 list-disc space-y-3 pl-4 text-sm leading-relaxed text-body">
         {items.map((a) => (
           <li key={a.label}>
-            <strong className="font-semibold text-ink">{a.label}:</strong> {a.point}
+            <strong className="font-semibold text-ink">{a.label}:</strong> {tidyNumbers(a.point)}
             <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
               {a.sources.length > 0 ? a.sources.map((s) => <Source key={s.url} source={s} />) : <span className="text-muted">From the company&apos;s filings and figures</span>}
             </div>

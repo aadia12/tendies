@@ -10,6 +10,7 @@ import { bullBearDue, generateBullBear, readBullBear, type BullBear } from "../i
 import { businessMetricsDue, businessMetricsLockKey, generateBusinessMetrics, readBusinessMetrics, type BusinessMetrics } from "../ingest/business-metrics";
 import { compsAnalysisDue, compsAnalysisLockKey, generateCompsAnalysis, readCompsAnalysis } from "../ingest/comps-analysis";
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
+import { createLlmPeerSource } from "../ingest/peer-picker";
 import { generatePriceMoves, priceMovesDue, priceMovesLockKey } from "../ingest/price-moves";
 import { waitForIngest } from "../ingest/lock";
 import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
@@ -57,7 +58,7 @@ export type TickerOverview =
 export interface OverviewDeps extends IngestDeps {
   /** Runs work after the response is sent. Defaults to Next's `after()`. */
   schedule?: (task: () => Promise<unknown>) => void;
-  /** Where comp sets come from. Defaults to the hand-picked table. */
+  /** Where comp sets come from. Defaults to the AI picker when AI is on, else the hand-picked table. */
   peerSource?: PeerSource;
   /** Absent when live AI calls are off: pages still work, without AI text. */
   llm?: LlmClient;
@@ -142,7 +143,7 @@ async function compsFor(
   /** Settles when this request's background refresh of the ticker itself is finished. */
   refreshDone: Promise<void> = Promise.resolve(),
 ): Promise<CompsView> {
-  const source = d.peerSource ?? manualPeerSource;
+  const source = d.peerSource ?? (d.llm ? createLlmPeerSource({ db: d.db, llm: d.llm, now: d.now }) : manualPeerSource);
   const { company } = data;
   const { needed, hasPeerSet } = await compsNeedsBuild(
     d.db,

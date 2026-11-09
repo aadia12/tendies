@@ -70,7 +70,7 @@ export function KeyMetrics({ ticker, financials, isBank, business }: { ticker: s
         </div>
       )}
 
-      <p className="mt-3 text-xs">
+      <p className="mt-3 text-xs print:hidden">
         <Link href={`/stock/${ticker}/financials`} className="text-accent hover:underline">
           See full financials →
         </Link>

@@ -8,6 +8,10 @@
  *   MARKETSTACK_LIVE=true pnpm record:marketstack --latest --confirm
  *     -> one /eod/latest call for every comps peer in lib/comps/manual-peers.ts,
  *        saved to fixtures/marketstack/_latest.json
+ *   MARKETSTACK_LIVE=true pnpm record:marketstack --unpriced-peers 2026-10-23 --confirm [--max 15]
+ *     -> one /eod call for that day's close of every stored comps peer with no price yet (such as
+ *        new AI picks), added to fixtures/marketstack/_latest.json and to the local database.
+ *        The date keeps them in step with the other fixtures' last close.
  *
  * Stop `pnpm dev` first: both use the local PGlite database (budget ledger), which allows one
  * process at a time.
@@ -17,7 +21,7 @@
  * (refuses at 90/month) in the local dev database. The raw body is written to .data/ before
  * anything is validated, so a paid response is never lost.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 try {
@@ -27,6 +31,13 @@ try {
 }
 
 const TRADING_DAYS_PER_YEAR = 252;
+/** Each peer is one monthly request, so a long list needs an explicit --max. */
+const DEFAULT_MAX_UNPRICED = 15;
+
+const argAfter = (flag: string): string | undefined => {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+};
 
 async function main() {
   const [{ getDb }, { getEnv }, client, { marketstackRequestsThisMonth }, { EodResponseSchema }] = await Promise.all([
@@ -40,6 +51,57 @@ async function main() {
   if (!process.argv.includes("--confirm")) throw new Error("Refusing to spend a live call without --confirm");
   const env = getEnv();
   if (!env.MARKETSTACK_LIVE) throw new Error("MARKETSTACK_LIVE is not true; refusing to call the live API");
+
+  if (process.argv.includes("--unpriced-peers")) {
+    const date = argAfter("--unpriced-peers");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) throw new Error("Usage: --unpriced-peers YYYY-MM-DD --confirm [--max N]");
+    const max = Number(argAfter("--max") ?? DEFAULT_MAX_UNPRICED);
+    const { upsertPriceBars } = await import("../lib/ingest/prices");
+    const db = await getDb();
+    try {
+      const rows = await db.query<{ peer: string }>(
+        `select distinct p.peer from comp_sets c, unnest(c.peers) as p(peer)
+         where not exists (select 1 from price_bars b where b.ticker = p.peer) order by 1`,
+      );
+      const peers = rows.map((r) => r.peer);
+      console.log(`unpriced peers: ${peers.length ? peers.join(", ") : "none"}`);
+      if (peers.length === 0) return;
+      if (peers.length > max) throw new Error(`${peers.length} peers would use ${peers.length} requests (more than --max ${max}); not calling`);
+
+      const file = path.join(client.FIXTURES_DIR, client.LATEST_FIXTURE);
+      const fixture = EodResponseSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      mkdirSync(".data", { recursive: true });
+      const backup = path.join(".data", `marketstack-raw-unpriced-${Date.now()}.json`);
+      let raw: unknown;
+      const live = client.createLiveMarketstackClient({
+        apiKey: env.MARKETSTACK_API_KEY ?? "",
+        db,
+        onRawResponse: (json) => {
+          raw = json;
+          writeFileSync(backup, JSON.stringify(json));
+        },
+      });
+      try {
+        const res = await live.getEodBatch(peers, date!, date!);
+        const parsed = EodResponseSchema.parse(raw);
+        const added = new Set(parsed.data.map((r) => r.symbol.toUpperCase()));
+        const data = [...fixture.data.filter((r) => !added.has(r.symbol.toUpperCase())), ...parsed.data];
+        writeFileSync(file, JSON.stringify({ pagination: { ...fixture.pagination, count: data.length, total: data.length }, data }, null, 1) + "\n");
+        let stored = 0;
+        await db.tx(async (q) => {
+          for (const t of peers) stored += await upsertPriceBars(q, t, res.barsByTicker.get(t) ?? [], res.source);
+        });
+        const missing = peers.filter((t) => !added.has(t));
+        console.log(`${parsed.data.length} rows added to ${path.relative(process.cwd(), file)}, ${stored} bars stored; missing: ${missing.length ? missing.join(", ") : "none"}`);
+      } finally {
+        console.log(`raw response backup: ${raw === undefined ? "(none)" : backup}`);
+      }
+    } finally {
+      console.log(`Marketstack requests this month (local ledger): ${await marketstackRequestsThisMonth(db, new Date())}`);
+      await db.close();
+    }
+    return;
+  }
 
   if (process.argv.includes("--latest")) {
     const { MANUAL_PEER_SETS } = await import("../lib/comps/manual-peers");

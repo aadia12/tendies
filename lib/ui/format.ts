@@ -1,6 +1,7 @@
 /**
  * Display formatting for the UI layer. The data layer stores raw numbers with units and never
- * formats; everything human-readable is produced here.
+ * formats; everything human-readable is produced here. One decimal throughout ($102.5B, 48.7%,
+ * 15.9×), except share prices and per-share figures, which keep cents.
  */
 
 const MINUS = "−";
@@ -17,13 +18,13 @@ function compact(abs: number): string {
   for (const [size, suffix] of units) {
     if (abs >= size) {
       const n = abs / size;
-      return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)}${suffix}`;
+      return `${n.toFixed(1)}${suffix}`;
     }
   }
   return abs.toFixed(0);
 }
 
-/** $102.5B, −$1.20B, $950K */
+/** $102.5B, −$1.2B, $950.0K */
 export function formatMoney(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${sign(v)}$${compact(Math.abs(v))}`;
@@ -47,14 +48,14 @@ export function formatPrice(v: number | null | undefined): string {
   return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-/** Change from `prev` to `cur`: { abs: "+2.10", pct: "+0.61%" }. */
+/** Change from `prev` to `cur`: { abs: "+2.10", pct: "+0.6%" }. The price change keeps cents. */
 export function formatChange(cur: number, prev: number): { abs: string; pct: string; direction: "up" | "down" | "flat" } {
   const d = cur - prev;
   const pct = prev === 0 ? 0 : (d / prev) * 100;
   const s = d > 0 ? "+" : d < 0 ? MINUS : "";
   return {
     abs: `${s}${Math.abs(d).toFixed(2)}`,
-    pct: `${s}${Math.abs(pct).toFixed(2)}%`,
+    pct: `${s}${Math.abs(pct).toFixed(1)}%`,
     direction: d > 0 ? "up" : d < 0 ? "down" : "flat",
   };
 }
@@ -95,6 +96,26 @@ export function formatPercent(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const pct = Math.abs(v * 100);
   return `${sign(v)}${pct >= 1000 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
+/** 1.89 -> "1.9". Rounds half up, which toFixed doesn't always do (1.95 -> "1.9"). */
+export const oneDecimal = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
+
+const MILLIONS_OVER_A_BILLION = /\$(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)? million\b/g;
+const LONG_SCALED_MONEY = /\$(\d+\.\d{2,}) (thousand|million|billion|trillion)\b/g;
+const LONG_DECIMAL = /(?<![$\d.,])(\d+\.\d{2,})(?![\d.])/g;
+
+/**
+ * Brings numbers in AI-written text in line with the rest of the page: one decimal ("5.45%" ->
+ * "5.5%", "4.62 vs. 6.12" -> "4.6 vs. 6.1"), and large millions as billions ("$123,301 million" ->
+ * "$123.3 billion"). Dollar amounts on their own, like "$0.35" a share, keep their cents. Applied
+ * when shown, so saved text benefits without being rewritten.
+ */
+export function tidyNumbers(text: string): string {
+  return text
+    .replace(MILLIONS_OVER_A_BILLION, (_, whole: string, frac: string | undefined) => `$${oneDecimal(Number(whole.replace(/,/g, "") + (frac ?? "")) / 1000)} billion`)
+    .replace(LONG_SCALED_MONEY, (_, n: string, unit: string) => `$${oneDecimal(Number(n))} ${unit}`)
+    .replace(LONG_DECIMAL, (n: string) => oneDecimal(Number(n)));
 }
 
 /** "Q4 FY25", "FY2025" */
@@ -183,10 +204,18 @@ export const METRIC_HELP: Record<string, string> = {
   loans_net: "Money the bank has lent out, less what it expects to lose.",
 };
 
+/** Initials and names like "HP", "AT&T", and "3M". */
+const KEEP_IN_CAPITALS = /^(?:[A-Z]{1,2}|.*[&\d].*)$/;
+const COMMON_SHORT_WORDS = new Set(["CO", "OF", "DE", "IN", "AN", "AS", "AT", "BY", "ON", "OR", "TO"]);
+
 /** "MICROSOFT CORP" -> "Microsoft Corp". SEC names are often all caps; mixed-case names stay as they are. */
 export function companyName(name: string): string {
   if (name !== name.toUpperCase()) return name;
-  return name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  if (/^\S{1,5}$/.test(name)) return name; // "AMD" is a name, not a word in capitals
+  return name
+    .split(" ")
+    .map((word) => (KEEP_IN_CAPITALS.test(word) && !COMMON_SHORT_WORDS.has(word) ? word : word.charAt(0) + word.slice(1).toLowerCase()))
+    .join(" ");
 }
 
 export const metricLabel = (metric: string) => METRIC_LABELS[metric] ?? metric.replace(/_/g, " ");
@@ -199,3 +228,28 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   press_release: "Press release",
   news: "Big moves",
 };
+
+/** "Also competes with Samsung Electronics (South Korea) and OpenAI (private), which don't report to the SEC, so they aren't in the table." */
+export function otherCompetitorsNote(others: { name: string; home: string }[]): string | null {
+  if (others.length === 0) return null;
+  const names = others.map((o) => `${o.name} (${o.home})`);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Also competes with ${list}, which ${others.length === 1 ? "doesn't" : "don't"} report to the SEC, so ${others.length === 1 ? "it isn't" : "they aren't"} in the table.`;
+}
+
+/** A line whose peers are already listed under a bigger line: "AMD and Intel, listed above." */
+export function alsoListedNote(tickers: string[]): string | null {
+  if (tickers.length === 0) return null;
+  const list = tickers.length === 1 ? tickers[0] : `${tickers.slice(0, -1).join(", ")} and ${tickers.at(-1)}`;
+  return `${list}, listed above.`;
+}
+
+/** What a business line with no peer in the table says instead. */
+export const noPeerForLine = (line: { seats?: number }) =>
+  line.seats === 0 ? "Too small a part of revenue for a peer of its own." : "No comparable U.S.-listed company found.";
+
+/** "Starlink internet, about 55% of revenue". An estimated split says "roughly". */
+export function businessLineLabel(line: { name: string; sharePct: number; basis: "reported" | "estimated" }): string {
+  const share = line.sharePct < 1 ? "under 1%" : `${Math.round(line.sharePct)}%`;
+  return `${line.name}, ${line.basis === "estimated" ? "roughly" : "about"} ${share} of revenue`;
+}
