@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "record:edgar": "tsx --conditions=react-server scripts/record-edgar-fixtures.ts",
     "record:marketstack": "tsx --conditions=react-server scripts/record-marketstack-fixture.ts",
-    "llm:smoke": "tsx --conditions=react-server scripts/llm-smoke.ts"
+    "llm:smoke": "tsx --conditions=react-server scripts/llm-smoke.ts",
+    "db:migrate": "tsx --conditions=react-server scripts/db-migrate.ts",
+    "db:copy-local": "tsx --conditions=react-server scripts/db-copy-local.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",

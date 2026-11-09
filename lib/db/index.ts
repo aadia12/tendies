@@ -12,7 +12,7 @@ const globalForDb = globalThis as unknown as { __tendiesDb?: Promise<Db> };
 
 /**
  * The process-wide database.
- * - DATABASE_URL set: Supabase Postgres via postgres.js (migrations applied with `supabase db push`).
+ * - DATABASE_URL set: Supabase Postgres via postgres.js (migrations applied with `pnpm db:migrate`).
  * - DATABASE_URL unset (local dev only): persistent PGlite in .data/pglite, migrated on first use.
  */
 export function getDb(): Promise<Db> {

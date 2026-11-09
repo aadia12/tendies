@@ -21,13 +21,22 @@ create or replace function auth.uid() returns uuid language sql stable as $$
 $$;
 `;
 
-/**
- * Applies pending migrations from supabase/migrations to a PGlite database. Each migration runs
- * in its own transaction and is recorded in public.schema_migrations.
- * Supabase environments use `supabase db push` instead.
- */
+/** Applies pending migrations to local dev and test databases, with the auth stand-in. */
 export async function migratePglite(db: Db): Promise<string[]> {
   await db.exec(SUPABASE_AUTH_SHIM);
+  return applyMigrations(db);
+}
+
+/** Applies pending migrations to Supabase (`pnpm db:migrate`), which has its own auth schema. */
+export async function migrateSupabase(db: Db): Promise<string[]> {
+  return applyMigrations(db);
+}
+
+/**
+ * Applies pending migrations from supabase/migrations. Each migration runs in its own transaction
+ * and is recorded in public.schema_migrations, the same way everywhere.
+ */
+async function applyMigrations(db: Db): Promise<string[]> {
   await db.query(
     "create table if not exists public.schema_migrations (name text primary key, applied_at timestamptz not null default now())",
   );
