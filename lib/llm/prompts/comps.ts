@@ -31,8 +31,9 @@ Rules:
 - Never recommend buying or selling, and never say that a stock is cheap, expensive, or mispriced.
 - Plain text only, with no markdown.`;
 
-const sig = (v: number | null) => (v == null ? null : Number(v.toPrecision(3)));
-const pct = (v: number | null) => (v == null ? null : sig(v * 100));
+/** One decimal, as the page shows them, so the explanation quotes the same figures as the table. */
+const round1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
+const pct = (v: number | null) => round1(v == null ? null : v * 100);
 
 
 const MEASURE_NAMES: Record<MultipleKey, string> = {
@@ -79,8 +80,8 @@ export function difference(key: MultipleKey, company: number, median: number): D
 function measure(data: CompsData, key: MultipleKey) {
   return {
     name: MEASURE_NAMES[key],
-    company: sig(data.target[key]),
-    peer_median: sig(data.medians[key]),
+    company: round1(data.target[key]),
+    peer_median: round1(data.medians[key]),
     premium_or_discount_pct: pct(data.vsMedian[key] ?? null),
   };
 }
@@ -88,7 +89,7 @@ function measure(data: CompsData, key: MultipleKey) {
 /**
  * The source data behind an analysis: the measure that matters most (chosen in code, so it's always
  * the right one for the industry) and how the company's business compares. No peer-by-peer figures,
- * so the explanation stays about the company. Three significant digits, so tiny moves aren't a change.
+ * so the explanation stays about the company. One decimal, so tiny moves aren't a change.
  */
 export function compsAnalysisInput(data: CompsData) {
   const { keys, reason } = leadMeasures(data);

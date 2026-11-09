@@ -1,6 +1,6 @@
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import type { PriceMove } from "@/lib/llm/prompts/price-moves";
-import { formatDate } from "@/lib/ui/format";
+import { formatDate, tidyNumbers } from "@/lib/ui/format";
 
 const host = (url: string) => {
   try {
@@ -14,8 +14,8 @@ const host = (url: string) => {
 export function MoveReason({ move }: { move: PriceMove }) {
   return (
     <div className="mt-2 border-l border-line pl-3">
-      <p className="text-sm font-medium text-ink">{move.headline}</p>
-      <p className="mt-1 text-sm text-body">{move.summary}</p>
+      <p className="text-sm font-medium text-ink">{tidyNumbers(move.headline)}</p>
+      <p className="mt-1 text-sm text-body">{tidyNumbers(move.summary)}</p>
       <div className="mt-1 flex flex-wrap gap-x-3 text-xs">
         {move.sources.map((s) => (
           <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title} className="text-accent hover:underline">

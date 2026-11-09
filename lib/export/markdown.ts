@@ -6,7 +6,7 @@ import { AI_DISCLAIMER } from "../disclaimer";
 import { keyMetricPeriods, keyMetricsFor, withMargins } from "../financials/periods";
 import type { BullBearArgument, BullBearSource } from "../llm/prompts/bull-bear";
 import { COLUMN_LABELS, compsCell, formatColumn } from "../ui/comps-columns";
-import { alsoListedNote, businessLineLabel, companyName, noPeerForLine, otherCompetitorsNote, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
+import { alsoListedNote, businessLineLabel, companyName, noPeerForLine, oneDecimal, otherCompetitorsNote, tidyNumbers, EVENT_TYPE_LABELS, formatDate, formatMetric, formatPercent, formatPrice, metricLabel, periodLabel } from "../ui/format";
 
 const FILINGS_SHOWN = 15;
 const ANNUAL_YEARS_SHOWN = 4;
@@ -31,7 +31,7 @@ const sourceLink = (s: BullBearSource) => `[${host(s.url)}${s.publishedOn ? `, $
 function aboutSection(r: ReportData): string[] {
   const out = ["## About the company"];
   if (r.aboutAi) {
-    out.push(r.aboutAi.description, `*AI summary${r.about ? ` of the ${r.about.form} filed ${formatDate(r.about.filingDate)}` : ""}.*`);
+    out.push(tidyNumbers(r.aboutAi.description), `*AI summary${r.about ? ` of the ${r.about.form} filed ${formatDate(r.about.filingDate)}` : ""}.*`);
   } else if (r.about) {
     out.push(r.about.text, `*Quoted from the ${r.about.form} filed ${formatDate(r.about.filingDate)}.*`);
   } else {
@@ -64,7 +64,7 @@ function riskSection(r: ReportData): string[] {
   out.push(
     [
       `- Volatility: ${volatility == null ? "not enough trading history yet" : `${formatPercent(volatility)} a year${marketVolatility == null ? "" : ` (market: ${formatPercent(marketVolatility)})`}`}`,
-      `- Beta: ${beta == null ? "not enough trading history yet" : `${beta.toFixed(2)} (the market is 1.00)`}`,
+      `- Beta: ${beta == null ? "not enough trading history yet" : `${oneDecimal(beta)} (the market is 1.0)`}`,
     ].join("\n"),
   );
   out.push("*From daily closes over the past year or since listing. The market is SPY, an ETF that tracks the S&P 500.*");
@@ -124,7 +124,7 @@ function compsSection(r: ReportData): string[] {
   const others = otherCompetitorsNote(comps.otherCompetitors);
   if (others) out.push(others);
   out.push(...whyThesePeers(comps));
-  if (compsAnalysis) out.push("### Explanation", compsAnalysis.summary, `*AI explanation, as of ${formatDate(compsAnalysis.generatedAt)}.*`);
+  if (compsAnalysis) out.push("### Explanation", tidyNumbers(compsAnalysis.summary), `*AI explanation, as of ${formatDate(compsAnalysis.generatedAt)}.*`);
   out.push("*Figures cover the last twelve months. EV (enterprise value) is approximately market cap plus long-term debt, minus cash. EBITDA is operating income plus depreciation and amortization. NM means not meaningful, and — means not available.*");
   return out;
 }
@@ -133,7 +133,7 @@ function argumentList(items: BullBearArgument[]): string {
   return items
     .map((a) => {
       const from = a.sources.length > 0 ? a.sources.map(sourceLink).join(", ") : "from the company's filings and figures";
-      return `- **${a.label}:** ${a.point} (${from})`;
+      return `- **${a.label}:** ${tidyNumbers(a.point)} (${from})`;
     })
     .join("\n");
 }
@@ -155,7 +155,7 @@ function bigMovesSection(r: ReportData): string[] {
   if (moves.length === 0) return [];
   return [
     "## Big price moves",
-    moves.map((m) => `- ${formatDate(m.date)}, ${m.pct > 0 ? "up" : "down"} ${Math.abs(m.pct)}%: **${m.headline}.** ${m.summary} (${m.sources.map(sourceLink).join(", ")})`).join("\n"),
+    moves.map((m) => `- ${formatDate(m.date)}, ${m.pct > 0 ? "up" : "down"} ${Math.abs(m.pct)}%: **${tidyNumbers(m.headline)}.** ${tidyNumbers(m.summary)} (${m.sources.map(sourceLink).join(", ")})`).join("\n"),
     "*Reasons reported at the time, gathered by AI from news coverage. We haven't checked them, and a stock can move for more than one reason.*",
   ];
 }
@@ -174,7 +174,7 @@ function filingsSection(r: ReportData): string[] {
   if (filings.length === 0) return [];
   const lines = filings.map((e) => {
     const title = e.sourceUrl ? `[${e.title}](${e.sourceUrl})` : e.title;
-    const summary = e.summary ? `\n  AI summary: ${e.summary.headline}. ${e.summary.summary}` : "";
+    const summary = e.summary ? `\n  AI summary: ${tidyNumbers(e.summary.headline)}. ${tidyNumbers(e.summary.summary)}` : "";
     return `- ${formatDate(e.date)}, ${EVENT_TYPE_LABELS[e.type] ?? e.type}: ${title}${summary}`;
   });
   return [`## Latest filings${r.asOf.events ? ` (checked ${formatDate(r.asOf.events)})` : ""}`, lines.join("\n")];

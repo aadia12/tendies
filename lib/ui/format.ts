@@ -1,6 +1,7 @@
 /**
  * Display formatting for the UI layer. The data layer stores raw numbers with units and never
- * formats; everything human-readable is produced here.
+ * formats; everything human-readable is produced here. One decimal throughout ($102.5B, 48.7%,
+ * 15.9×), except share prices and per-share figures, which keep cents.
  */
 
 const MINUS = "−";
@@ -17,13 +18,13 @@ function compact(abs: number): string {
   for (const [size, suffix] of units) {
     if (abs >= size) {
       const n = abs / size;
-      return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)}${suffix}`;
+      return `${n.toFixed(1)}${suffix}`;
     }
   }
   return abs.toFixed(0);
 }
 
-/** $102.5B, −$1.20B, $950K */
+/** $102.5B, −$1.2B, $950.0K */
 export function formatMoney(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${sign(v)}$${compact(Math.abs(v))}`;
@@ -47,14 +48,14 @@ export function formatPrice(v: number | null | undefined): string {
   return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-/** Change from `prev` to `cur`: { abs: "+2.10", pct: "+0.61%" }. */
+/** Change from `prev` to `cur`: { abs: "+2.10", pct: "+0.6%" }. The price change keeps cents. */
 export function formatChange(cur: number, prev: number): { abs: string; pct: string; direction: "up" | "down" | "flat" } {
   const d = cur - prev;
   const pct = prev === 0 ? 0 : (d / prev) * 100;
   const s = d > 0 ? "+" : d < 0 ? MINUS : "";
   return {
     abs: `${s}${Math.abs(d).toFixed(2)}`,
-    pct: `${s}${Math.abs(pct).toFixed(2)}%`,
+    pct: `${s}${Math.abs(pct).toFixed(1)}%`,
     direction: d > 0 ? "up" : d < 0 ? "down" : "flat",
   };
 }
@@ -95,6 +96,26 @@ export function formatPercent(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const pct = Math.abs(v * 100);
   return `${sign(v)}${pct >= 1000 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
+/** 1.89 -> "1.9". Rounds half up, which toFixed doesn't always do (1.95 -> "1.9"). */
+export const oneDecimal = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
+
+const MILLIONS_OVER_A_BILLION = /\$(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)? million\b/g;
+const LONG_SCALED_MONEY = /\$(\d+\.\d{2,}) (thousand|million|billion|trillion)\b/g;
+const LONG_DECIMAL = /(?<![$\d.,])(\d+\.\d{2,})(?![\d.])/g;
+
+/**
+ * Brings numbers in AI-written text in line with the rest of the page: one decimal ("5.45%" ->
+ * "5.5%", "4.62 vs. 6.12" -> "4.6 vs. 6.1"), and large millions as billions ("$123,301 million" ->
+ * "$123.3 billion"). Dollar amounts on their own, like "$0.35" a share, keep their cents. Applied
+ * when shown, so saved text benefits without being rewritten.
+ */
+export function tidyNumbers(text: string): string {
+  return text
+    .replace(MILLIONS_OVER_A_BILLION, (_, whole: string, frac: string | undefined) => `$${oneDecimal(Number(whole.replace(/,/g, "") + (frac ?? "")) / 1000)} billion`)
+    .replace(LONG_SCALED_MONEY, (_, n: string, unit: string) => `$${oneDecimal(Number(n))} ${unit}`)
+    .replace(LONG_DECIMAL, (n: string) => oneDecimal(Number(n)));
 }
 
 /** "Q4 FY25", "FY2025" */

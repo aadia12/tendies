@@ -18,9 +18,9 @@ describe("format", () => {
   it("money in compact units with a real minus sign", () => {
     expect(formatMoney(102_466_000_000)).toBe("$102.5B");
     expect(formatMoney(416_161_000_000)).toBe("$416.2B");
-    expect(formatMoney(-1_204_000_000)).toBe("−$1.20B");
+    expect(formatMoney(-1_204_000_000)).toBe("−$1.2B");
     expect(formatMoney(446_224_000)).toBe("$446.2M");
-    expect(formatMoney(3_600_000_000_000)).toBe("$3.60T");
+    expect(formatMoney(3_600_000_000_000)).toBe("$3.6T");
     expect(formatMoney(null)).toBe("—");
   });
 
@@ -44,8 +44,8 @@ describe("format", () => {
   });
 
   it("price change", () => {
-    expect(formatChange(110, 100)).toEqual({ abs: "+10.00", pct: "+10.00%", direction: "up" });
-    expect(formatChange(99, 100)).toEqual({ abs: "−1.00", pct: "−1.00%", direction: "down" });
+    expect(formatChange(110, 100)).toEqual({ abs: "+10.00", pct: "+10.0%", direction: "up" });
+    expect(formatChange(99, 100)).toEqual({ abs: "−1.00", pct: "−1.0%", direction: "down" });
   });
 
   it("calendar dates never shift a day, timestamps show ET", () => {

@@ -6,7 +6,7 @@ import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { alsoListedNote, businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { alsoListedNote, businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, tidyNumbers, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -101,7 +101,7 @@ function CompsAnalysisBlock({ view, fallback }: { view: CompsAnalysisView; fallb
   if (view.status === "ready") {
     return (
       <div className="mt-4 border border-line p-3">
-        <p className="text-sm text-ink">{view.analysis.summary}</p>
+        <p className="text-sm text-ink">{tidyNumbers(view.analysis.summary)}</p>
         <p className="mt-2 text-xs text-muted">
           AI explanation, as of {formatDate(view.analysis.generatedAt)}. {AI_DISCLAIMER}
         </p>
