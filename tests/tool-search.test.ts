@@ -121,3 +121,13 @@ describe("Keenable client", () => {
     await expect(client.search({ query: "q", maxResults: 5, snippetMaxLength: 1000 })).rejects.toBeInstanceOf(KeenableError);
   });
 });
+
+describe("search result mix", () => {
+  it("keeps at most two results per site, in rank order", async () => {
+    const { mixSites, MAX_RESULTS_PER_SITE } = await import("@/lib/ingest/web-search");
+    const urls = ["https://finance.yahoo.com/a", "https://www.finance.yahoo.com/b", "https://finance.yahoo.com/c", "https://reuters.com/x", "https://cnbc.com/y", "https://reuters.com/z", "https://reuters.com/w"];
+    const kept = mixSites(urls.map((url) => ({ url })), 5).map((r) => r.url);
+    expect(MAX_RESULTS_PER_SITE).toBe(2);
+    expect(kept).toEqual(["https://finance.yahoo.com/a", "https://www.finance.yahoo.com/b", "https://reuters.com/x", "https://cnbc.com/y", "https://reuters.com/z"]);
+  });
+});

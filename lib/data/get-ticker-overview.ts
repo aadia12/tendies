@@ -12,6 +12,7 @@ import { compsAnalysisDue, compsAnalysisLockKey, generateCompsAnalysis, readComp
 import { ingestTicker, type IngestDeps } from "../ingest/ingest-ticker";
 import { createLlmPeerSource } from "../ingest/peer-picker";
 import { generatePriceMoves, priceMovesDue, priceMovesLockKey } from "../ingest/price-moves";
+import { defaultResearchSearch } from "../ingest/web-search";
 import { waitForIngest } from "../ingest/lock";
 import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
 import { compsAnalyzable } from "../llm/prompts/comps";
@@ -316,6 +317,6 @@ export async function defaultOverviewDeps(): Promise<OverviewDeps> {
     edgar: getEdgarClient(),
     marketstack: getMarketstackClient(db),
     historyDays: getEnv().MARKETSTACK_HISTORY_DAYS,
-    llm: isLlmLive() ? getLlmClient(db) : undefined,
+    llm: isLlmLive() ? getLlmClient(db, { search: defaultResearchSearch() }) : undefined,
   };
 }

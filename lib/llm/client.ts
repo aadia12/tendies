@@ -497,13 +497,18 @@ export function isLlmLive(): boolean {
   return env.LLM_LIVE && !!env.ANTHROPIC_API_KEY;
 }
 
-/** The app's client: live only when LLM_LIVE=true and a key is set. */
-export function getLlmClient(db: Db): LlmClient {
+/**
+ * The app's client: live only when LLM_LIVE=true and a key is set. Research uses `search` when given
+ * (the app passes Keenable), else Claude's built-in web search.
+ */
+export function getLlmClient(db: Db, opts: { search?: ResearchSearchFn | null } = {}): LlmClient {
   const env = getEnv();
+  const live = isLlmLive();
+  const key = env.ANTHROPIC_API_KEY!;
   return createLlmClient({
     db,
-    transport: isLlmLive() ? anthropicTransport(env.ANTHROPIC_API_KEY!) : null,
-    researchTransport: isLlmLive() ? anthropicResearchTransport(env.ANTHROPIC_API_KEY!) : null,
+    transport: live ? anthropicTransport(key) : null,
+    researchTransport: live ? (opts.search ? toolSearchResearchTransport(key, opts.search) : anthropicResearchTransport(key)) : null,
     budgetMicros: usdToMicros(env.LLM_MONTHLY_BUDGET_USD),
   });
 }

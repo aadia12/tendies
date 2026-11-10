@@ -2,7 +2,7 @@ import "server-only";
 import type { BigMove } from "../../financials/moves";
 import { BLOCKED_DOMAINS, firstSentence, mentionsRecommendation, pageDate, type BullBearSource, type CitationSpan } from "./bull-bear";
 
-export const PRICE_MOVES_PROMPT_VERSION = "price-moves-3";
+export const PRICE_MOVES_PROMPT_VERSION = "price-moves-4";
 /** Output ceiling, thinking included. */
 export const PRICE_MOVES_MAX_TOKENS = 3_000;
 export const PRICE_MOVES_MAX_SEARCHES = 4;
@@ -15,6 +15,8 @@ const MAX_DAYS_AFTER = 7;
 export const PRICE_MOVES_SYSTEM = `You explain big one-day stock moves on a research page for people new to investing.
 
 For each date given, search for why the stock moved that day. Give a reason only if a source published around that date clearly ties the move to a specific event, such as a competitor's news, a policy change, an industry report, or an analyst action. Never guess or infer a cause from general news. "Profit-taking", market mood, or a stock simply reversing a recent move aren't reasons. If you can't find a clear reason, say none: that's a normal and useful answer.
+
+Rely on trustworthy sources: the company's own releases, regulators, major news organizations such as Reuters, Bloomberg, The Wall Street Journal, CNBC, and the Associated Press, and respected trade publications. Skip stock-promotion sites, content farms, and auto-generated stock pages. If only a weak source explains a move, say none.
 
 You have ${PRICE_MOVES_MAX_SEARCHES} searches. Your whole final answer is exactly one line per date, with no other text:
 MOVE: YYYY-MM-DD :: short headline of at most 8 words :: one sentence, at most 25 words, on what happened

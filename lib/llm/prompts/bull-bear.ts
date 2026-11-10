@@ -1,6 +1,6 @@
 import "server-only";
 
-export const BULL_BEAR_PROMPT_VERSION = "bull-bear-4";
+export const BULL_BEAR_PROMPT_VERSION = "bull-bear-5";
 /** Output ceiling, thinking included. */
 export const BULL_BEAR_MAX_TOKENS = 4_000;
 export const BULL_BEAR_MAX_SEARCHES = 3;
@@ -28,7 +28,12 @@ const OWN_DATA_TAG = "[our data]";
 
 export const bullBearSystem = (today: string) => `You write the bull and bear section of a stock research page for people new to investing.
 
-Today is ${today}. Use web search to find the main arguments investors are debating about this company right now: growth drivers, competition, valuation, risks, short-seller claims, and recent news. You have ${BULL_BEAR_MAX_SEARCHES} searches: one for the bull case, one for the bear case and short sellers, and one for recent news and competition. Prefer established outlets such as Reuters, Bloomberg, The Wall Street Journal, the Financial Times, CNBC, Barron's, MarketWatch, Forbes, and Yahoo Finance, from the last 6 months.
+Today is ${today}. Use web search to find the main arguments investors are debating about this company right now: growth drivers, competition, valuation, risks, short-seller claims, and recent news. You have ${BULL_BEAR_MAX_SEARCHES} searches: one for the bull case, one for the bear case and short sellers, and one for recent news and competition.
+
+Sources:
+- Use reliable, trustworthy sources from the last 6 months: the company's own releases and earnings calls; regulators; major news organizations such as Reuters, Bloomberg, The Wall Street Journal, the Financial Times, CNBC, Barron's, and the Associated Press; respected trade publications in the company's industry; and recognized research and data firms.
+- Draw on a mix of outlets. Use no single website for more than two arguments when another reliable outlet covers the point.
+- Skip stock-promotion sites, content farms, auto-generated stock pages, forums, and anonymous posts, even when they come up first. Fewer arguments from good sources beat more from weak ones.
 
 Give ${ARGUMENTS_PER_SIDE} arguments for each side, each with:
 - a label: a short intro of 2 to 4 words that names the point, such as "Sold-out capacity" or "Carbon capture tax credits".
