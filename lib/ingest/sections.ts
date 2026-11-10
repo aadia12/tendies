@@ -70,10 +70,14 @@ function longestSpans(lines: string[], headings: Heading[], wanted: Record<strin
 
 const TEN_K_ITEM = /^item\s*(\d{1,2}[a-c]?)\s*[.:\-–—]?\s*(.*)$/i;
 
+/** A heading's trailing note, such as COST's "(amounts in millions, except per share ...)". */
+const TRAILING_NOTE = /\s*\([^()]*\)$/;
+
 /** 10-K Items 1 (Business), 1A (Risk Factors), 7 (MD&A). */
 export function extractTenKSections(lines: string[]): ExtractedSection[] {
   const headings: Heading[] = [];
-  lines.forEach((line, i) => {
+  lines.forEach((raw, i) => {
+    const line = raw.replace(TRAILING_NOTE, "");
     if (line.length > 160) return;
     const m = TEN_K_ITEM.exec(line);
     if (!m) return;
@@ -86,7 +90,33 @@ export function extractTenKSections(lines: string[]): ExtractedSection[] {
     const mdna = annualReportMdna(lines);
     if (mdna) sections.push(mdna);
   }
+  const found = new Set(sections.map((s) => s.section));
+  for (const s of namedHeadingSections(lines)) if (!found.has(s.section)) sections.push(s);
   return sections;
+}
+
+/** Plain top-level headings, used both as targets and as section boundaries. */
+const TEN_K_NAMED: Record<string, RegExp> = {
+  business: /^our business$/i,
+  risk: /^risk factors$/i,
+  mdna: /^management's discussion and analysis( of financial condition and results of operations)?:?$/i,
+  boundary:
+    /^(other key information|properties|quantitative and qualitative disclosures about market risk|financial statements and supplement(al details|ary data)|unresolved staff comments|legal proceedings|cybersecurity)$/i,
+};
+
+/**
+ * Some filers (INTC) lay the 10-K out under their own headings, with the Item numbers only in a
+ * cross-reference index at the end. Repeated page headers share the section's id, so the span still
+ * runs from the first body heading to the next different one.
+ */
+function namedHeadingSections(lines: string[]): ExtractedSection[] {
+  const headings: Heading[] = [];
+  lines.forEach((line, i) => {
+    if (line.length > 120) return;
+    const id = Object.entries(TEN_K_NAMED).find(([, re]) => re.test(line))?.[0];
+    if (id) headings.push({ id, line: i });
+  });
+  return longestSpans(lines, headings, { business: "10K_1_business", risk: "10K_1A_risk", mdna: "10K_7_mdna" });
 }
 
 /** 10-Q Part I Item 2 (MD&A). Part II also has an Item 2, but it's short, so the longest span wins. */
