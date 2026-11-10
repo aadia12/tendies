@@ -1,8 +1,13 @@
 import "server-only";
 import { parse } from "node-html-parser";
 import type { Queryable } from "../db/client";
+import { hashLlmInput, type LlmClient } from "../llm/client";
+import { headingList, SECTIONS_MAX_TOKENS, SECTIONS_PROMPT_VERSION, SECTIONS_SYSTEM, SectionSpansSchema, sectionsPrompt, type SectionSpans } from "../llm/prompts/sections";
+import { logger } from "../log";
 import type { SectionSourceKind } from "./forms";
 import { upsertRows } from "./upsert";
+
+const log = logger("sections");
 
 export interface ExtractedSection {
   section: string;
@@ -205,6 +210,68 @@ export function extractS1Sections(lines: string[]): ExtractedSection[] {
 export function extractSections(html: string, kind: SectionSourceKind): ExtractedSection[] {
   const lines = htmlToLines(html);
   return kind === "10K" ? extractTenKSections(lines) : extractS1Sections(lines);
+}
+
+const SECTION_NAMES: Record<SectionSourceKind, Record<keyof SectionSpans, string>> = {
+  "10K": { business: "10K_1_business", risk: "10K_1A_risk", mdna: "10K_7_mdna" },
+  S1: { business: "S1_business", risk: "S1_risk", mdna: "S1_mdna" },
+};
+/** A located section longer than this share of the filing is a misread (e.g. it ran to the end). */
+const MAX_SECTION_SHARE = 0.6;
+
+/**
+ * Turns the model's line numbers into sections, keeping only spans that start and end on a listed
+ * heading and hold a plausible amount of text.
+ */
+export function sectionsFromSpans(lines: string[], spans: SectionSpans, candidates: Set<number>, kind: SectionSourceKind): ExtractedSection[] {
+  const total = lines.reduce((n, l) => n + l.length + 1, 0);
+  const out: ExtractedSection[] = [];
+  for (const key of ["business", "risk", "mdna"] as const) {
+    const span = spans[key];
+    if (!span) continue;
+    const { start_line: start, end_line: end } = span;
+    if (!candidates.has(start) || !(end === lines.length || candidates.has(end)) || end <= start) continue;
+    const text = lines.slice(start + 1, end).join("\n");
+    if (text.length < MIN_SECTION_CHARS || text.length > total * MAX_SECTION_SHARE) continue;
+    out.push({ section: SECTION_NAMES[kind][key], text, tokenCount: estimateTokens(text) });
+  }
+  return out;
+}
+
+/**
+ * The automatic reader first; when it misses a section, Claude reads the filing's heading list and
+ * says where each section starts and ends. That handles layouts the rules don't know, which matters
+ * more once foreign filers (20-F) are in scope. Without AI, or if the call fails, the automatic
+ * result stands.
+ */
+export async function extractSectionsWithFallback(
+  html: string,
+  source: { kind: SectionSourceKind; form: string; accessionNo: string; ticker: string },
+  llm: LlmClient | undefined,
+): Promise<{ sections: ExtractedSection[]; byAi: string[] }> {
+  const lines = htmlToLines(html);
+  const sections = source.kind === "10K" ? extractTenKSections(lines) : extractS1Sections(lines);
+  if (sections.length >= 3 || !llm) return { sections, byAi: [] };
+  try {
+    const { text, candidates } = headingList(lines);
+    const reply = await llm.generate({
+      purpose: "sections",
+      ticker: source.ticker,
+      tier: "fast",
+      system: SECTIONS_SYSTEM,
+      prompt: sectionsPrompt(source.form, text),
+      schema: SectionSpansSchema,
+      maxTokens: SECTIONS_MAX_TOKENS,
+      promptVersion: SECTIONS_PROMPT_VERSION,
+      inputHash: hashLlmInput({ accessionNo: source.accessionNo, text }),
+    });
+    const have = new Set(sections.map((s) => s.section));
+    const added = sectionsFromSpans(lines, reply.data, candidates, source.kind).filter((s) => !have.has(s.section));
+    return { sections: [...sections, ...added], byAi: added.map((s) => s.section) };
+  } catch (e) {
+    log.warn("AI section reading failed", { ticker: source.ticker, accession: source.accessionNo, error: e instanceof Error ? e.message : String(e) });
+    return { sections, byAi: [] };
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
