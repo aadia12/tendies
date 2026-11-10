@@ -1,10 +1,11 @@
 import "server-only";
 import type { Db, Queryable } from "../db/client";
 import { findBigMoves, type BigMove } from "../financials/moves";
-import { hashLlmInput, type LlmClient } from "../llm/client";
+import { hashLlmInput, type LlmClient, type LlmResult, type ResearchAnswer } from "../llm/client";
 import { BLOCKED_DOMAINS } from "../llm/prompts/bull-bear";
 import {
   parsePriceMoves,
+  type PriceMove,
   PRICE_MOVES_MAX_DATES,
   PRICE_MOVES_MAX_SEARCHES,
   PRICE_MOVES_MAX_TOKENS,
@@ -36,6 +37,31 @@ export async function priceMovesDue(q: Queryable, ticker: string, now: Date): Pr
 }
 
 /**
+ * The research step alone: one web-search call for the biggest unexplained moves. Writes nothing
+ * but the spend ledger, so a trial can compare search back ends side by side.
+ */
+export async function researchPriceMoves(
+  ticker: string,
+  companyName: string,
+  deps: { db: Queryable; llm: LlmClient; now: () => Date; purpose?: string },
+): Promise<{ reply: LlmResult<ResearchAnswer>; asked: BigMove[]; moves: PriceMove[] }> {
+  const asked = (await unexplainedMoves(deps.db, ticker)).slice(0, PRICE_MOVES_MAX_DATES);
+  const reply = await deps.llm.research({
+    purpose: deps.purpose ?? PURPOSE,
+    ticker,
+    tier: "fast",
+    system: PRICE_MOVES_SYSTEM,
+    prompt: priceMovesPrompt(companyName, ticker, asked),
+    maxTokens: PRICE_MOVES_MAX_TOKENS,
+    maxSearches: PRICE_MOVES_MAX_SEARCHES,
+    blockedDomains: BLOCKED_DOMAINS,
+    promptVersion: PRICE_MOVES_PROMPT_VERSION,
+    inputHash: hashLlmInput(asked),
+  });
+  return { reply, asked, moves: parsePriceMoves(reply.data.text, reply.data.citations, reply.data.pageAges, asked, deps.now()) };
+}
+
+/**
  * Looks into a ticker's unexplained big moves with web search, and adds a chart event for each one
  * with a clear, sourced reason. The run is saved even if it found nothing, so those dates aren't
  * paid for again.
@@ -46,20 +72,7 @@ export async function generatePriceMoves(ticker: string, companyName: string, de
   if (!(await priceMovesDue(db, ticker, now()))) return "skipped";
   if (!(await claimIngest(db, priceMovesLockKey(ticker), now()))) return "skipped";
   try {
-    const asked = (await unexplainedMoves(db, ticker)).slice(0, PRICE_MOVES_MAX_DATES);
-    const reply = await deps.llm.research({
-      purpose: PURPOSE,
-      ticker,
-      tier: "fast",
-      system: PRICE_MOVES_SYSTEM,
-      prompt: priceMovesPrompt(companyName, ticker, asked),
-      maxTokens: PRICE_MOVES_MAX_TOKENS,
-      maxSearches: PRICE_MOVES_MAX_SEARCHES,
-      blockedDomains: BLOCKED_DOMAINS,
-      promptVersion: PRICE_MOVES_PROMPT_VERSION,
-      inputHash: hashLlmInput(asked),
-    });
-    const moves = parsePriceMoves(reply.data.text, reply.data.citations, reply.data.pageAges, asked, now());
+    const { reply, asked, moves } = await researchPriceMoves(ticker, companyName, { db, llm: deps.llm, now });
 
     await db.tx(async (q) => {
       const summaryId = await insertSummary(q, {

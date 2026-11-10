@@ -19,7 +19,8 @@
     "record:marketstack": "tsx --conditions=react-server scripts/record-marketstack-fixture.ts",
     "llm:smoke": "tsx --conditions=react-server scripts/llm-smoke.ts",
     "db:migrate": "tsx --conditions=react-server scripts/db-migrate.ts",
-    "db:copy-local": "tsx --conditions=react-server scripts/db-copy-local.ts"
+    "db:copy-local": "tsx --conditions=react-server scripts/db-copy-local.ts",
+    "search:trial": "tsx --conditions=react-server scripts/search-trial.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",

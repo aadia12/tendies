@@ -1,7 +1,7 @@
 import "server-only";
 import { readComps } from "../data/comps";
 import type { Db, Queryable } from "../db/client";
-import { hashLlmInput, type LlmClient } from "../llm/client";
+import { hashLlmInput, type LlmClient, type LlmResult, type ResearchAnswer } from "../llm/client";
 import { LlmError } from "../llm/errors";
 import { mdnaExcerpt } from "../llm/prompts/about";
 import {
@@ -99,43 +99,54 @@ async function ownData(q: Queryable, ticker: string, company: { name: string; is
   };
 }
 
+/**
+ * The research step alone: one web-search call, then the checks that drop unsupported arguments.
+ * Writes nothing but the spend ledger, so a trial can compare search back ends side by side.
+ */
+export async function researchBullBear(
+  ticker: string,
+  company: { name: string; isBank: boolean },
+  deps: { db: Queryable; llm: LlmClient; now: () => Date; purpose?: string },
+): Promise<{ reply: LlmResult<ResearchAnswer>; content: BullBearContent; dropped: string[] }> {
+  const { db, now } = deps;
+  const { facts, risk, mdna } = await ownData(db, ticker, company);
+  const reply = await deps.llm.research({
+    purpose: deps.purpose ?? PURPOSE,
+    ticker,
+    tier: "deep",
+    system: bullBearSystem(now().toISOString().slice(0, 10)),
+    prompt: bullBearPrompt({ company: company.name, ticker, facts, risk, mdna }),
+    maxTokens: BULL_BEAR_MAX_TOKENS,
+    maxSearches: BULL_BEAR_MAX_SEARCHES,
+    blockedDomains: BLOCKED_DOMAINS,
+    promptVersion: BULL_BEAR_PROMPT_VERSION,
+    inputHash: hashLlmInput({ facts, risk, mdna }),
+  });
+
+  const parsed = parseBullBear(reply.data.text, reply.data.citations, reply.data.pageAges, now());
+  const known = { figures: JSON.stringify(facts), filings: `${risk} ${mdna}` };
+  const bulls = supportedArguments(parsed.bulls, known, now());
+  const bears = supportedArguments(parsed.bears, known, now());
+  const kept = new Set([...bulls, ...bears].map((a) => a.label));
+  const dropped = [...parsed.bulls, ...parsed.bears].filter((a) => !kept.has(a.label)).map((a) => a.label);
+  return { reply, content: { coverage: parsed.coverage, bulls, bears }, dropped };
+}
+
 export async function generateBullBear(ticker: string, company: { name: string; isBank: boolean }, deps: { db: Db; llm: LlmClient; now?: () => Date }): Promise<"generated" | "skipped"> {
   const now = deps.now ?? (() => new Date());
   const { db } = deps;
   if (!(await bullBearDue(db, ticker, now()))) return "skipped";
   if (!(await claimIngest(db, lockKey(ticker), now()))) return "skipped";
   try {
-    const { facts, risk, mdna } = await ownData(db, ticker, company);
-    const reply = await deps.llm.research({
-      purpose: PURPOSE,
-      ticker,
-      tier: "deep",
-      system: bullBearSystem(now().toISOString().slice(0, 10)),
-      prompt: bullBearPrompt({ company: company.name, ticker, facts, risk, mdna }),
-      maxTokens: BULL_BEAR_MAX_TOKENS,
-      maxSearches: BULL_BEAR_MAX_SEARCHES,
-      blockedDomains: BLOCKED_DOMAINS,
-      promptVersion: BULL_BEAR_PROMPT_VERSION,
-      inputHash: hashLlmInput({ facts, risk, mdna }),
-    });
-
-    const parsed = parseBullBear(reply.data.text, reply.data.citations, reply.data.pageAges, now());
-    const known = { figures: JSON.stringify(facts), filings: `${risk} ${mdna}` };
-    const bulls = supportedArguments(parsed.bulls, known, now());
-    const bears = supportedArguments(parsed.bears, known, now());
-    if (bulls.length === 0 || bears.length === 0) throw new LlmError("invalid_output", `No usable arguments for ${ticker}`);
-    const dropped = parsed.bulls.length + parsed.bears.length - bulls.length - bears.length;
-    if (dropped > 0) {
-      const kept = new Set([...bulls, ...bears].map((a) => a.label));
-      const labels = [...parsed.bulls, ...parsed.bears].filter((a) => !kept.has(a.label)).map((a) => a.label).join("; ");
-      log.warn("dropped unsupported arguments", { ticker, dropped, labels });
-    }
+    const { reply, content, dropped } = await researchBullBear(ticker, company, { db, llm: deps.llm, now });
+    if (content.bulls.length === 0 || content.bears.length === 0) throw new LlmError("invalid_output", `No usable arguments for ${ticker}`);
+    if (dropped.length > 0) log.warn("dropped unsupported arguments", { ticker, dropped: dropped.length, labels: dropped.join("; ") });
 
     await insertSummary(db, {
       ticker,
       kind: "long_short",
       result: reply,
-      content: { coverage: parsed.coverage, bulls, bears, basis: await latestBasis(db, ticker) },
+      content: { ...content, basis: await latestBasis(db, ticker) },
       generatedAt: now(),
       expiresAt: new Date(now().getTime() + MAX_AGE_MS),
     });
