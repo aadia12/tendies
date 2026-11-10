@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { Db, Queryable } from "../db/client";
+import type { LlmClient } from "../llm/client";
 import { logger } from "../log";
 import { recentFilings, type EdgarClient } from "../providers/edgar/client";
 import type { EdgarFiling, Submissions } from "../providers/edgar/types";
@@ -13,7 +14,7 @@ import { PERIODIC_FORMS, REGISTRATION_FORMS, selectSectionSource } from "./forms
 import { claimIngest, releaseIngest } from "./lock";
 import { filterBars, planPriceFetch, upsertPriceBars } from "./prices";
 import { FetchTracker, getRefreshEntry } from "./refresh-log";
-import { extractSections, isTextExtracted, saveSections } from "./sections";
+import { extractSectionsWithFallback, isTextExtracted, saveSections } from "./sections";
 import { classifyFiler, isBankSic, type FilerType } from "./scope-guard";
 import { upsertRows } from "./upsert";
 
@@ -26,6 +27,8 @@ export interface IngestDeps {
   now?: () => Date;
   /** Price history depth on first fetch (free Marketstack tier allows 1 year). */
   historyDays?: number;
+  /** Absent when live AI calls are off. Used only when the automatic reader misses a filing section. */
+  llm?: LlmClient;
 }
 
 export interface IngestChanges {
@@ -132,7 +135,8 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
         const doc = await tracker.track("edgar", `doc:${accessionNo}`, () =>
           deps.edgar.getFilingDocument(entry.cik, accessionNo, primaryDocument),
         );
-        const sections = extractSections(doc.data, source.kind);
+        const { sections, byAi } = await extractSectionsWithFallback(doc.data, { kind: source.kind, form: source.filing.form, accessionNo, ticker }, deps.llm);
+        if (byAi.length) log.info("sections read by AI", { ticker, accession: accessionNo, sections: byAi.join(",") });
         if (sections.length < 3) warnings.push(`Found ${sections.length}/3 sections in ${source.filing.form} ${accessionNo}.`);
         changes.filing_sections = await db.tx((q) => saveSections(q, accessionNo, sections));
       } catch (e) {

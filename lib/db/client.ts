@@ -27,7 +27,7 @@ export interface Db extends Queryable {
   close(): Promise<void>;
 }
 
-const OID = { INT8: 20, DATE: 1082, TIMESTAMP: 1114, TIMESTAMPTZ: 1184 } as const;
+const OID = { INT8: 20, JSON: 114, DATE: 1082, TIMESTAMP: 1114, TIMESTAMPTZ: 1184, JSONB: 3802 } as const;
 
 /** Postgres text timestamp ('2026-10-24 16:00:00.123+00') -> ISO string. */
 export function pgTimestampToIso(raw: string): string {
@@ -94,6 +94,14 @@ export function createPostgresDb(url: string): Db {
     connection: { TimeZone: "UTC" },
     types: {
       int8: { to: OID.INT8, from: [OID.INT8], serialize: (v: number) => String(v), parse: (v: string) => Number(v) },
+      // Callers pass JSON already stringified (as PGlite expects); stringifying again would store a
+      // JSON string instead of the array or object.
+      json: {
+        to: OID.JSON,
+        from: [OID.JSON, OID.JSONB],
+        serialize: (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v)),
+        parse: (v: string) => JSON.parse(v) as unknown,
+      },
       date: { to: OID.DATE, from: [OID.DATE], serialize: (v: string) => v, parse: (v: string) => v },
       timestamptz: {
         to: OID.TIMESTAMPTZ,

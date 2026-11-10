@@ -1,8 +1,13 @@
 import "server-only";
 import { parse } from "node-html-parser";
 import type { Queryable } from "../db/client";
+import { hashLlmInput, type LlmClient } from "../llm/client";
+import { headingList, SECTIONS_MAX_TOKENS, SECTIONS_PROMPT_VERSION, SECTIONS_SYSTEM, SectionSpansSchema, sectionsPrompt, type SectionSpans } from "../llm/prompts/sections";
+import { logger } from "../log";
 import type { SectionSourceKind } from "./forms";
 import { upsertRows } from "./upsert";
+
+const log = logger("sections");
 
 export interface ExtractedSection {
   section: string;
@@ -70,10 +75,14 @@ function longestSpans(lines: string[], headings: Heading[], wanted: Record<strin
 
 const TEN_K_ITEM = /^item\s*(\d{1,2}[a-c]?)\s*[.:\-–—]?\s*(.*)$/i;
 
+/** A heading's trailing note, such as COST's "(amounts in millions, except per share ...)". */
+const TRAILING_NOTE = /\s*\([^()]*\)$/;
+
 /** 10-K Items 1 (Business), 1A (Risk Factors), 7 (MD&A). */
 export function extractTenKSections(lines: string[]): ExtractedSection[] {
   const headings: Heading[] = [];
-  lines.forEach((line, i) => {
+  lines.forEach((raw, i) => {
+    const line = raw.replace(TRAILING_NOTE, "");
     if (line.length > 160) return;
     const m = TEN_K_ITEM.exec(line);
     if (!m) return;
@@ -86,7 +95,33 @@ export function extractTenKSections(lines: string[]): ExtractedSection[] {
     const mdna = annualReportMdna(lines);
     if (mdna) sections.push(mdna);
   }
+  const found = new Set(sections.map((s) => s.section));
+  for (const s of namedHeadingSections(lines)) if (!found.has(s.section)) sections.push(s);
   return sections;
+}
+
+/** Plain top-level headings, used both as targets and as section boundaries. */
+const TEN_K_NAMED: Record<string, RegExp> = {
+  business: /^our business$/i,
+  risk: /^risk factors$/i,
+  mdna: /^management's discussion and analysis( of financial condition and results of operations)?:?$/i,
+  boundary:
+    /^(other key information|properties|quantitative and qualitative disclosures about market risk|financial statements and supplement(al details|ary data)|unresolved staff comments|legal proceedings|cybersecurity)$/i,
+};
+
+/**
+ * Some filers (INTC) lay the 10-K out under their own headings, with the Item numbers only in a
+ * cross-reference index at the end. Repeated page headers share the section's id, so the span still
+ * runs from the first body heading to the next different one.
+ */
+function namedHeadingSections(lines: string[]): ExtractedSection[] {
+  const headings: Heading[] = [];
+  lines.forEach((line, i) => {
+    if (line.length > 120) return;
+    const id = Object.entries(TEN_K_NAMED).find(([, re]) => re.test(line))?.[0];
+    if (id) headings.push({ id, line: i });
+  });
+  return longestSpans(lines, headings, { business: "10K_1_business", risk: "10K_1A_risk", mdna: "10K_7_mdna" });
 }
 
 /** 10-Q Part I Item 2 (MD&A). Part II also has an Item 2, but it's short, so the longest span wins. */
@@ -175,6 +210,68 @@ export function extractS1Sections(lines: string[]): ExtractedSection[] {
 export function extractSections(html: string, kind: SectionSourceKind): ExtractedSection[] {
   const lines = htmlToLines(html);
   return kind === "10K" ? extractTenKSections(lines) : extractS1Sections(lines);
+}
+
+const SECTION_NAMES: Record<SectionSourceKind, Record<keyof SectionSpans, string>> = {
+  "10K": { business: "10K_1_business", risk: "10K_1A_risk", mdna: "10K_7_mdna" },
+  S1: { business: "S1_business", risk: "S1_risk", mdna: "S1_mdna" },
+};
+/** A located section longer than this share of the filing is a misread (e.g. it ran to the end). */
+const MAX_SECTION_SHARE = 0.6;
+
+/**
+ * Turns the model's line numbers into sections, keeping only spans that start and end on a listed
+ * heading and hold a plausible amount of text.
+ */
+export function sectionsFromSpans(lines: string[], spans: SectionSpans, candidates: Set<number>, kind: SectionSourceKind): ExtractedSection[] {
+  const total = lines.reduce((n, l) => n + l.length + 1, 0);
+  const out: ExtractedSection[] = [];
+  for (const key of ["business", "risk", "mdna"] as const) {
+    const span = spans[key];
+    if (!span) continue;
+    const { start_line: start, end_line: end } = span;
+    if (!candidates.has(start) || !(end === lines.length || candidates.has(end)) || end <= start) continue;
+    const text = lines.slice(start + 1, end).join("\n");
+    if (text.length < MIN_SECTION_CHARS || text.length > total * MAX_SECTION_SHARE) continue;
+    out.push({ section: SECTION_NAMES[kind][key], text, tokenCount: estimateTokens(text) });
+  }
+  return out;
+}
+
+/**
+ * The automatic reader first; when it misses a section, Claude reads the filing's heading list and
+ * says where each section starts and ends. That handles layouts the rules don't know, which matters
+ * more once foreign filers (20-F) are in scope. Without AI, or if the call fails, the automatic
+ * result stands.
+ */
+export async function extractSectionsWithFallback(
+  html: string,
+  source: { kind: SectionSourceKind; form: string; accessionNo: string; ticker: string },
+  llm: LlmClient | undefined,
+): Promise<{ sections: ExtractedSection[]; byAi: string[] }> {
+  const lines = htmlToLines(html);
+  const sections = source.kind === "10K" ? extractTenKSections(lines) : extractS1Sections(lines);
+  if (sections.length >= 3 || !llm) return { sections, byAi: [] };
+  try {
+    const { text, candidates } = headingList(lines);
+    const reply = await llm.generate({
+      purpose: "sections",
+      ticker: source.ticker,
+      tier: "fast",
+      system: SECTIONS_SYSTEM,
+      prompt: sectionsPrompt(source.form, text),
+      schema: SectionSpansSchema,
+      maxTokens: SECTIONS_MAX_TOKENS,
+      promptVersion: SECTIONS_PROMPT_VERSION,
+      inputHash: hashLlmInput({ accessionNo: source.accessionNo, text }),
+    });
+    const have = new Set(sections.map((s) => s.section));
+    const added = sectionsFromSpans(lines, reply.data, candidates, source.kind).filter((s) => !have.has(s.section));
+    return { sections: [...sections, ...added], byAi: added.map((s) => s.section) };
+  } catch (e) {
+    log.warn("AI section reading failed", { ticker: source.ticker, accession: source.accessionNo, error: e instanceof Error ? e.message : String(e) });
+    return { sections, byAi: [] };
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

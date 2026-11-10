@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import type { z } from "zod";
+import { z } from "zod";
 import type { Db } from "../db/client";
 import { getEnv } from "../env";
 import { logger } from "../log";
@@ -52,6 +52,8 @@ export interface LlmResult<T> {
   inputTokens: number;
   outputTokens: number;
   costMicros: number;
+  /** Web searches run, for research calls. */
+  searches?: number;
 }
 
 export interface LlmAttempt {
@@ -109,6 +111,8 @@ export interface ResearchReply extends ResearchAnswer {
   model: string;
   attempts: ResearchAttempt[];
   searches: number;
+  /** What Anthropic bills per search. Claude's own web search when omitted; a search we run ourselves is 0. */
+  searchMicros?: number;
 }
 
 export type ResearchTransport = (req: ResearchRequest) => Promise<ResearchReply>;
@@ -155,7 +159,8 @@ export function anthropicTransport(apiKey: string): LlmTransport {
 type ResearchBlock = {
   type: string;
   text?: string;
-  citations?: { type?: string; url?: string; title?: string | null }[] | null;
+  /** Web search results cite `url`; search_result blocks we supply cite `source`, which we set to the URL. */
+  citations?: { type?: string; url?: string; source?: string; title?: string | null }[] | null;
   content?: unknown;
 };
 
@@ -169,9 +174,147 @@ export function joinResearchBlocks(blocks: ResearchBlock[]): ResearchAnswer {
     if (block.type !== "text" || !block.text) continue;
     const start = answer.text.length;
     answer.text += block.text;
-    for (const c of block.citations ?? []) if (c.url) answer.citations.push({ start, end: answer.text.length, url: c.url, title: c.title ?? c.url });
+    for (const c of block.citations ?? []) {
+      const url = c.url ?? c.source;
+      if (url) answer.citations.push({ start, end: answer.text.length, url, title: c.title ?? url });
+    }
   }
   return answer;
+}
+
+/** A web search the app runs itself, for a model that asks for one through a tool. */
+export interface ResearchSearchQuery {
+  query: string;
+  /** YYYY-MM-DD, inclusive. */
+  publishedAfter?: string;
+  publishedBefore?: string;
+  blockedDomains: readonly string[];
+}
+
+export interface ResearchSearchResult {
+  title: string;
+  url: string;
+  text: string;
+  /** YYYY-MM-DD, or null when the search doesn't know. */
+  publishedOn: string | null;
+}
+
+export type ResearchSearchFn = (q: ResearchSearchQuery) => Promise<ResearchSearchResult[]>;
+
+const SEARCH_TOOL_INPUT = z.object({
+  query: z.string().min(1),
+  published_after: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  published_before: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+const SEARCH_TOOL: Anthropic.Beta.Messages.BetaTool = {
+  name: "web_search",
+  description:
+    "Searches the web and returns matching pages with their text and publish date. Cite the pages you use. " +
+    "To find coverage from a specific window, such as the days around a price move, set published_after and published_before.",
+  input_schema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "What to search for, in plain words." },
+      published_after: { type: "string", description: "Only pages published on or after this date (YYYY-MM-DD)." },
+      published_before: { type: "string", description: "Only pages published on or before this date (YYYY-MM-DD)." },
+    },
+    required: ["query"],
+    additionalProperties: false,
+  },
+};
+
+/** The one network call in the tool-search loop, so tests can stand in for it. */
+export type CreateMessage = (params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => Promise<Anthropic.Beta.Messages.BetaMessage>;
+
+const SEARCH_LIMIT_REACHED ="Search limit reached. Write your answer now from the results you already have.";
+
+/**
+ * Research with a search the app runs (e.g. Keenable) instead of Claude's built-in web search.
+ * Results go back as search_result blocks, so the model cites them the same way, and their
+ * publish dates fill pageAges. Anthropic bills only the tokens.
+ */
+export function toolSearchResearchTransport(apiKey: string, search: ResearchSearchFn, create?: CreateMessage): ResearchTransport {
+  const send: CreateMessage = create ?? ((params) => new Anthropic({ apiKey, maxRetries: 0, timeout: LLM_RESEARCH_TIMEOUT_MS }).beta.messages.create(params));
+  return async (req) => {
+    const tier = LLM_TIERS[req.tier];
+    const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [{ role: "user", content: req.prompt }];
+    const blocks: ResearchBlock[] = [];
+    const attempts: ResearchAttempt[] = [];
+    const pageAges = new Map<string, string | null>();
+    let searches = 0;
+    let res: Anthropic.Beta.Messages.BetaMessage | undefined;
+
+    const runSearch = async (block: Anthropic.Beta.Messages.BetaToolUseBlock): Promise<Anthropic.Beta.Messages.BetaToolResultBlockParam> => {
+      const input = SEARCH_TOOL_INPUT.safeParse(block.input);
+      if (!input.success) return { type: "tool_result", tool_use_id: block.id, is_error: true, content: "Invalid input: query is required; dates are YYYY-MM-DD." };
+      if (searches >= req.maxSearches) return { type: "tool_result", tool_use_id: block.id, is_error: true, content: SEARCH_LIMIT_REACHED };
+      searches++;
+      try {
+        const results = await search({
+          query: input.data.query,
+          publishedAfter: input.data.published_after,
+          publishedBefore: input.data.published_before,
+          blockedDomains: req.blockedDomains,
+        });
+        for (const r of results) pageAges.set(r.url, r.publishedOn);
+        if (results.length === 0) return { type: "tool_result", tool_use_id: block.id, content: "No results." };
+        return {
+          type: "tool_result",
+          tool_use_id: block.id,
+          content: results.map((r) => ({
+            type: "search_result" as const,
+            source: r.url,
+            title: r.title,
+            content: [
+              { type: "text" as const, text: `Published: ${r.publishedOn ?? "unknown"}` },
+              { type: "text" as const, text: r.text },
+            ],
+            citations: { enabled: true },
+          })),
+        };
+      } catch (e) {
+        log.warn("search failed", { purpose: req.purpose, ticker: req.ticker, error: e instanceof Error ? e.message : String(e) });
+        return { type: "tool_result", tool_use_id: block.id, is_error: true, content: "The search failed. Try a different query, or answer from what you have." };
+      }
+    };
+
+    // Each search is a turn; two more cover the first request and an answer after the last search.
+    for (let turn = 0; turn < req.maxSearches + 2; turn++) {
+      res = await send({
+        model: tier.model,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages,
+        output_config: { effort: tier.effort },
+        cache_control: { type: "ephemeral" },
+        tools: [SEARCH_TOOL],
+      });
+      blocks.push(...(res.content as ResearchBlock[]));
+      attempts.push({
+        model: res.model,
+        inputTokens: res.usage.input_tokens,
+        outputTokens: res.usage.output_tokens,
+        cacheWriteTokens: res.usage.cache_creation_input_tokens ?? 0,
+        cacheReadTokens: res.usage.cache_read_input_tokens ?? 0,
+      });
+      if (res.stop_reason !== "tool_use") break;
+      messages.push({ role: "assistant", content: res.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
+      const results: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = [];
+      for (const b of res.content) if (b.type === "tool_use") results.push(await runSearch(b));
+      messages.push({ role: "user", content: results });
+    }
+    return {
+      ...joinResearchBlocks(blocks),
+      pageAges,
+      stopReason: res?.stop_reason ?? null,
+      refusalCategory: res?.stop_details?.category ?? null,
+      model: res?.model ?? tier.model,
+      attempts,
+      searches,
+      searchMicros: 0,
+    };
+  };
 }
 
 export function anthropicResearchTransport(apiKey: string): ResearchTransport {
@@ -321,12 +464,13 @@ export function createLlmClient(deps: LlmClientDeps): LlmClient {
       }
 
       const tokens = reply.attempts.reduce((sum, a) => sum + costMicros(a.model, a.inputTokens, a.outputTokens, { write: a.cacheWriteTokens, read: a.cacheReadTokens }), 0);
-      const cost = tokens + reply.searches * WEB_SEARCH_MICROS;
+      const cost = tokens + reply.searches * (reply.searchMicros ?? WEB_SEARCH_MICROS);
       const inputTokens = reply.attempts.reduce((sum, a) => sum + a.inputTokens + a.cacheWriteTokens + a.cacheReadTokens, 0);
       const outputTokens = reply.attempts.reduce((sum, a) => sum + a.outputTokens, 0);
       const usage = { costMicros: cost, model: reply.model, inputTokens, outputTokens };
       const stop = reply.stopReason;
-      if (stop === "refusal" || stop === "max_tokens" || stop === "pause_turn") {
+      // "tool_use": the model still wanted to search when the turn limit ran out.
+      if (stop === "refusal" || stop === "max_tokens" || stop === "pause_turn" || stop === "tool_use") {
         await settleLlmCall(deps.db, id, { status: stop === "refusal" ? "refused" : "error", ...usage });
         log.warn("research failed", { purpose: req.purpose, ticker: req.ticker, stop, cost_usd: microsToUsd(cost) });
         if (stop === "refusal") throw new LlmError("refused", `Model declined (${reply.refusalCategory ?? "no category"}) for ${req.purpose}`);
@@ -342,6 +486,7 @@ export function createLlmClient(deps: LlmClientDeps): LlmClient {
         inputTokens,
         outputTokens,
         costMicros: cost,
+        searches: reply.searches,
       };
     },
   };
@@ -352,13 +497,18 @@ export function isLlmLive(): boolean {
   return env.LLM_LIVE && !!env.ANTHROPIC_API_KEY;
 }
 
-/** The app's client: live only when LLM_LIVE=true and a key is set. */
-export function getLlmClient(db: Db): LlmClient {
+/**
+ * The app's client: live only when LLM_LIVE=true and a key is set. Research uses `search` when given
+ * (the app passes Keenable), else Claude's built-in web search.
+ */
+export function getLlmClient(db: Db, opts: { search?: ResearchSearchFn | null } = {}): LlmClient {
   const env = getEnv();
+  const live = isLlmLive();
+  const key = env.ANTHROPIC_API_KEY!;
   return createLlmClient({
     db,
-    transport: isLlmLive() ? anthropicTransport(env.ANTHROPIC_API_KEY!) : null,
-    researchTransport: isLlmLive() ? anthropicResearchTransport(env.ANTHROPIC_API_KEY!) : null,
+    transport: live ? anthropicTransport(key) : null,
+    researchTransport: live ? (opts.search ? toolSearchResearchTransport(key, opts.search) : anthropicResearchTransport(key)) : null,
     budgetMicros: usdToMicros(env.LLM_MONTHLY_BUDGET_USD),
   });
 }

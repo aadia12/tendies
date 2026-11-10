@@ -50,10 +50,10 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | News markers on chart | EDGAR events + company IR press releases | $0 | Licensed news feed with display rights |
 | Analyst estimates | Not in v1 | — | Vendor consensus data |
 | Bank comps (e.g. JPM) | P/E, P/B, ROE instead of EV multiples. "Revenue" falls back to total net revenue | $0 | — |
-| Business model text | 10-K Items 1 and 7, fed to the LLM. Recent IPOs with no 10-K use the S-1 | LLM cost only | — |
-| Reasons for big price moves | Claude's web search (Haiku, up to 4 searches), kept only with a source dated around the move. An analyst's change of view can be a reason, but never with its price target or rating; saved reasons that mention one are hidden on read | About $0.04 per ticker | Licensed news feed |
+| Business model text | 10-K Items 1 and 7, fed to the LLM. Recent IPOs with no 10-K use the S-1. Sections are found by rules (Item headings, then plain headings such as "Risk Factors"); when the rules miss one, Haiku reads the filing's heading list and gives each section's start and end line, which also covers layouts like the 20-F's for v2 | LLM cost only; the AI backup is about $0.003 per filing, only when needed | — |
+| Reasons for big price moves | Keenable web search fed to Haiku through a search tool (up to 4 searches, with date filters around each move), from trustworthy outlets, kept only with a source dated around the move. An analyst's change of view can be a reason, but never with its price target or rating; saved reasons that mention one are hidden on read | About $0.004 per ticker; Keenable free tier (100,000 searches a month) | Licensed news feed |
 | Beta and volatility | Calculated on read from stored closes and SPY, an ETF tracking the S&P 500 (index data needs a paid plan) | 1 Marketstack request per weekly refresh | Longer history on a paid plan |
-| Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Claude's web search (3 searches), each source linked and dated. Each is stated as the argument itself; only notable people (such as Michael Burry), the company, or regulators are named, and allegations are always attributed. Arguments that mention price targets or buy/sell ratings are dropped | About $0.15 per ticker | Licensed news and transcripts |
+| Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Keenable web search (3 searches, at most 2 results per site), each source linked and dated. Sources must be reliable (company releases, regulators, major news organizations, trade publications), from a mix of outlets. Each is stated as the argument itself; only notable people (such as Michael Burry), the company, or regulators are named, and allegations are always attributed. Arguments that mention price targets or buy/sell ratings are dropped | About $0.10 per ticker | Licensed news and transcripts |
 
 ## Research page tabs
 
@@ -158,7 +158,7 @@ Refresh on events, not just on timers. A new filing triggers the expensive work,
 | AI: business model (plain-English description with revenue mix and big revenue changes) | Weekly, only if `input_hash` changed | New 10-K or 10-Q | 7 days |
 | AI: reasons for big price moves | Each date once, when the Overview is opened and a new big move exists. Skips days a filing explains | New big move | — |
 | Market benchmark (SPY) | Weekly | — | 7 days |
-| AI: bull and bear arguments | Only when the Overview or Bull & Bear tab is opened, and last, after the sections above it. Web results can't be hashed, and each run costs about $0.15, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
+| AI: bull and bear arguments | Only when the Overview or Bull & Bear tab is opened, and last, after the sections above it. Web results can't be hashed, and each run costs about $0.10, so not weekly | New 10-K, 10-Q, or earnings | 30 days |
 | AI: earnings summary | Generated once, never refreshed | First time someone opens the earnings marker. Alerts will generate at send time | — |
 | AI: event summary | Generated once, never refreshed | First time someone opens the event's marker, so credits go only to filings people read. Alerts will generate at send time | — |
 

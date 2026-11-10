@@ -4,7 +4,7 @@
  * Each run spends one of the 100 monthly requests.
  *
  * Usage (live flag set for this command only):
- *   MARKETSTACK_LIVE=true pnpm record:marketstack AAPL,NVDA --confirm
+ *   MARKETSTACK_LIVE=true pnpm record:marketstack AAPL,NVDA --confirm [--to YYYY-MM-DD]
  *   MARKETSTACK_LIVE=true pnpm record:marketstack --latest --confirm
  *     -> one /eod/latest call for every comps peer in lib/comps/manual-peers.ts,
  *        saved to fixtures/marketstack/_latest.json
@@ -153,7 +153,10 @@ async function main() {
   if (existing.length) throw new Error(`Fixture already exists: ${existing.join(", ")}`);
 
   const now = new Date();
-  const to = now.toISOString().slice(0, 10);
+  // --to keeps a new ticker in step with the other fixtures' last close; the start stays a year
+  // back from today, which is as far as the free tier reaches.
+  const to = argAfter("--to") ?? now.toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error("--to takes a date: YYYY-MM-DD");
   const from = new Date(now.getTime() - env.MARKETSTACK_HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
 
   const db = await getDb();
