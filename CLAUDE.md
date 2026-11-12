@@ -9,7 +9,7 @@ Tendies gives retail investors a clean research page for any U.S.-listed stock. 
 
 Every report can be exported as Markdown, so users can paste it into their own AI tools.
 
-**v1 scope:** U.S. domestic SEC filers (10-K/10-Q), including recent IPOs. Foreign filers and ADRs (20-F, 6-K, IFRS) are out of scope until v2. Don't build for them, but don't hard-code assumptions that would block adding them later.
+**v1 scope:** U.S. domestic SEC filers (10-K/10-Q), including recent IPOs. AI analysis covers S&P 500 members plus the five test tickers (`lib/coverage`, `pnpm update:sp500`); other filers get filings, financials, and prices. Foreign filers and ADRs (20-F, 6-K, IFRS) are out of scope until v2. Don't build for them, but don't hard-code assumptions that would block adding them later.
 
 The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules, and metering. Read it before starting any feature. If the code and the spec disagree, stop and ask.
 
