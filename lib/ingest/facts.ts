@@ -41,8 +41,12 @@ export interface FactRow {
 /** Facts are read only from periodic reports (amendments included). */
 const ACCEPTED_FORMS = new Set(["10-K", "10-K/A", "10-Q", "10-Q/A"]);
 
-/** When a metric is missing for a period, use another metric's value (banks: revenue = total net revenue). */
-const METRIC_FALLBACKS: Record<string, string> = { revenue: "total_net_revenue" };
+/**
+ * A metric a filer doesn't report, taken from a close equivalent for the same period: bank revenue
+ * from total net revenue, and net income from income available to common (Booking Holdings reports
+ * only the latter; the two are equal without preferred stock).
+ */
+const METRIC_FALLBACKS: Record<string, string> = { revenue: "total_net_revenue", net_income: "net_income_to_common" };
 
 interface Candidate {
   metric: string;
