@@ -5,7 +5,9 @@ import type { LlmClient } from "../llm/client";
 import { logger } from "../log";
 import { recentFilings, type EdgarClient } from "../providers/edgar/client";
 import type { EdgarFiling, Submissions } from "../providers/edgar/types";
+import { MarketstackBudgetError } from "../providers/marketstack/budget";
 import type { MarketstackClient } from "../providers/marketstack/client";
+import { PRICE_LIMIT_NOTE } from "../ui/format";
 import { parseFiscalYearEnd } from "../calendar/fiscal";
 import { buildEarnings, loadQuarterFacts, upsertEarnings } from "./earnings";
 import { hasFacts, loadMetricMap, normalizeFacts, upsertFacts } from "./facts";
@@ -157,7 +159,7 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
         const res = await tracker.track("marketstack", `eod:${ticker}`, () => deps.marketstack.getEod(ticker, plan.from, plan.to));
         changes.price_bars = await db.tx((q) => upsertPriceBars(q, ticker, filterBars(res.bars, ipoDate), res.source));
       } catch (e) {
-        warnings.push(`Price refresh failed: ${e instanceof Error ? e.message : String(e)}`);
+        warnings.push(e instanceof MarketstackBudgetError ? PRICE_LIMIT_NOTE : `Price refresh failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
 
