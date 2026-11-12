@@ -15,6 +15,7 @@ import { generatePriceMoves, priceMovesDue, priceMovesLockKey } from "../ingest/
 import { defaultResearchSearch } from "../ingest/web-search";
 import { waitForIngest } from "../ingest/lock";
 import { getLlmClient, isLlmLive, type LlmClient } from "../llm/client";
+import { aiCovered } from "../coverage";
 import { compsAnalyzable } from "../llm/prompts/comps";
 import { logger } from "../log";
 import { getEdgarClient } from "../providers/edgar/client";
@@ -35,7 +36,7 @@ const MOVES_RESERVE_USD = 0.1;
 export type AboutAiView = { status: "ready"; description: string; generatedAt: string } | { status: "pending" } | { status: "unavailable" };
 export type BusinessMetricsView = { status: "ready"; data: BusinessMetrics } | { status: "pending" } | { status: "unavailable" };
 
-export type BullBearView = { status: "ready"; data: BullBear; refreshing: boolean } | { status: "pending" } | { status: "unavailable" };
+export type BullBearView = { status: "ready"; data: BullBear; refreshing: boolean } | { status: "pending" } | { status: "unavailable" } | { status: "not_covered" };
 
 interface AiExtras {
   aboutAi: AboutAiView;
@@ -52,7 +53,19 @@ export interface OverviewOptions {
 }
 
 export type TickerOverview =
-  | ({ ticker: string; status: "fresh" | "stale-refreshing" | "ingested"; warnings: string[]; comps: CompsView; bullBear: BullBearView; risk: RiskMeasures; marketPricesLoading: boolean; priceMovesPending: boolean } & AiExtras & OverviewData)
+  | ({
+      ticker: string;
+      status: "fresh" | "stale-refreshing" | "ingested";
+      /** Whether this ticker gets new AI text (S&P 500 plus the test tickers). */
+      aiCovered: boolean;
+      warnings: string[];
+      comps: CompsView;
+      bullBear: BullBearView;
+      risk: RiskMeasures;
+      marketPricesLoading: boolean;
+      priceMovesPending: boolean;
+    } & AiExtras &
+      OverviewData)
   | { ticker: string; status: "unsupported"; reason: string; detail: string }
   | { ticker: string; status: "not_found"; detail: string };
 
@@ -63,6 +76,8 @@ export interface OverviewDeps extends IngestDeps {
   peerSource?: PeerSource;
   /** Absent when live AI calls are off: pages still work, without AI text. */
   llm?: LlmClient;
+  /** Which tickers get new AI text. Defaults to lib/coverage (S&P 500 plus the test tickers). */
+  aiCovered?: (ticker: string) => boolean;
 }
 
 /**
@@ -73,8 +88,14 @@ export interface OverviewDeps extends IngestDeps {
  * Comps always build in the background; the card shows "building" until they land.
  */
 export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, options: OverviewOptions = {}): Promise<TickerOverview> {
-  const d = deps ?? (await defaultOverviewDeps());
+  const base = deps ?? (await defaultOverviewDeps());
   const ticker = rawTicker.trim().toUpperCase();
+  // Outside AI coverage, every job runs as if AI were off: nothing new is paid for, and text
+  // already written stays readable.
+  const covered = (base.aiCovered ?? aiCovered)(ticker);
+  const d: OverviewDeps = covered ? base : { ...base, llm: undefined };
+  const notCovered = <V extends { status: string }>(view: V, when: V["status"]): V | { status: "not_covered" } =>
+    !covered && view.status === when ? { status: "not_covered" } : view;
   const now = d.now ?? (() => new Date());
   const historyDays = d.historyDays ?? 365;
   const runAfterResponse = d.schedule ?? after;
@@ -107,7 +128,18 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
     const risk = await riskFor(ticker, d, now(), schedule, options);
     const priceMovesPending = await priceMovesFor(ticker, data, d, now(), schedule, options);
     const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
-    return { ticker, status: "ingested", warnings: result.status === "ok" ? result.warnings : [], comps, bullBear, ...risk, priceMovesPending, ...extras, ...data };
+    return {
+      ticker,
+      status: "ingested",
+      aiCovered: covered,
+      warnings: result.status === "ok" ? result.warnings : [],
+      comps: notCovered(comps, "no_peer_set"),
+      bullBear: notCovered(bullBear, "unavailable"),
+      ...risk,
+      priceMovesPending,
+      ...extras,
+      ...data,
+    };
   }
 
   const freshness = await checkFreshness(d.db, ticker, data.company.ipoDate, now(), historyDays);
@@ -131,7 +163,18 @@ export async function getTickerOverview(rawTicker: string, deps?: OverviewDeps, 
   const risk = await riskFor(ticker, d, now(), schedule, options);
   const priceMovesPending = await priceMovesFor(ticker, data, d, now(), schedule, options, refreshDone);
   const bullBear = await bullBearFor(ticker, data, d, now(), runAfterResponse, options, earlier);
-  return { ticker, status: freshness.stale ? "stale-refreshing" : "fresh", warnings: [], comps, bullBear, ...risk, priceMovesPending, ...extras, ...data };
+  return {
+    ticker,
+    status: freshness.stale ? "stale-refreshing" : "fresh",
+    aiCovered: covered,
+    warnings: [],
+    comps: notCovered(comps, "no_peer_set"),
+    bullBear: notCovered(bullBear, "unavailable"),
+    ...risk,
+    priceMovesPending,
+    ...extras,
+    ...data,
+  };
 }
 
 /** Reads the comps table and schedules a background build when one is due (stale-while-revalidate). */

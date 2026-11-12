@@ -52,7 +52,7 @@ The full spec is in `docs/spec.md`, covering data sources, schema, refresh rules
   - Fetch the full date range for a ticker in one call, store it, and afterwards only fetch new days.
   - SPY is the market benchmark for beta, refreshed weekly into `benchmark_bars`. Index data itself needs a paid plan.
   - In dev and tests, read from fixtures in `fixtures/marketstack/`. Only call the live API when `MARKETSTACK_LIVE=true`.
-  - Log every live call with a running monthly request count, and refuse any call that would take it past 90.
+  - Log every live call with a running monthly request count, and refuse any call that would take it past `MARKETSTACK_MONTHLY_LIMIT` (90 on the free tier; about 9,000 on Basic).
 - **v1 has no paid news feed.** Chart markers come from EDGAR events: 8-K items, earnings releases (8-K Item 2.02 / Exhibit 99.1), 10-K/10-Q filings, and Form 4. The bull and bear arguments and the reasons for big price moves use Keenable web search (`lib/providers/keenable/`), handed to Claude through a search tool so it cites each result, with each source linked and dated. Without `KEENABLE_API_KEY` they fall back to Claude's built-in web search.
 
 ## Secrets
@@ -63,6 +63,7 @@ All secrets go in `.env.local`, which is never committed. Keep `.env.example` up
 MARKETSTACK_API_KEY=
 MARKETSTACK_LIVE=false
 MARKETSTACK_HISTORY_DAYS=365
+MARKETSTACK_MONTHLY_LIMIT=90
 SEC_USER_AGENT="Tendies aadi.agrawal05@gmail.com"
 ANTHROPIC_API_KEY=
 LLM_LIVE=false

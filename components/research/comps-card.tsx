@@ -6,7 +6,7 @@ import type { MultipleKey } from "@/lib/comps/multiples";
 import type { CompsAnalysisView, CompsData, CompsView } from "@/lib/data/comps";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import { COLUMN_LABELS } from "@/lib/ui/comps-columns";
-import { alsoListedNote, businessLineLabel, formatDate, noPeerForLine, otherCompetitorsNote, tidyNumbers, formatMultiple, formatPercent } from "@/lib/ui/format";
+import { alsoListedNote, businessLineLabel, formatDate, noPeerForLine, NOT_COVERED_NOTE, otherCompetitorsNote, tidyNumbers, formatMultiple, formatPercent } from "@/lib/ui/format";
 
 const PLAIN_NAMES: Partial<Record<MultipleKey, string>> = { pe: "price-to-earnings", pb: "price-to-book" };
 
@@ -128,6 +128,16 @@ export function CompsCard({ comps, footer }: { comps: CompsView; footer?: string
         </div>
       )}
       {comps.status === "error" && <p className="py-6 text-center text-sm text-muted">{comps.detail}</p>}
+      {comps.status === "not_covered" && (
+        <p className="py-6 text-center text-sm text-muted">
+          {NOT_COVERED_NOTE}{" "}
+          {footer && (
+            <Link href={footer} className="text-accent hover:underline">
+              Choose your own peers →
+            </Link>
+          )}
+        </p>
+      )}
       {comps.status === "no_peer_set" && (
         <p className="py-6 text-center text-sm text-muted">
           We haven&apos;t chosen peers for this company yet.{" "}

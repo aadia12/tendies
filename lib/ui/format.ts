@@ -253,3 +253,6 @@ export function businessLineLabel(line: { name: string; sharePct: number; basis:
   const share = line.sharePct < 1 ? "under 1%" : `${Math.round(line.sharePct)}%`;
   return `${line.name}, ${line.basis === "estimated" ? "roughly" : "about"} ${share} of revenue`;
 }
+
+/** Shown where AI text would be, for a company outside AI coverage (lib/coverage). */
+export const NOT_COVERED_NOTE = "AI analysis covers S&P 500 companies for now.";

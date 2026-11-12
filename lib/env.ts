@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   MARKETSTACK_API_KEY: z.string().optional(),
   MARKETSTACK_LIVE: boolString,
   MARKETSTACK_HISTORY_DAYS: z.coerce.number().int().positive().default(365),
+  /** Hard stop on live requests per calendar month: 90 on the free tier (100), about 9,000 on Basic (10,000). */
+  MARKETSTACK_MONTHLY_LIMIT: z.coerce.number().int().positive().default(90),
   DATABASE_URL: z.string().optional(),
   DEBUG_ROUTES: boolString,
   ANTHROPIC_API_KEY: z.string().optional(),

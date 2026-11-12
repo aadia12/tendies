@@ -9,7 +9,7 @@ next-env.d.ts
 
 # build / test output
 dist/
-coverage/
+/coverage/
 *.tsbuildinfo
 
 # local data (PGlite dev database)
