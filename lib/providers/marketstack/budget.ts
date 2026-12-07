@@ -1,7 +1,7 @@
 import "server-only";
 import type { Queryable } from "../../db/client";
 
-/** Hard stop below the free tier's 100/month so manual tests and retries keep headroom. */
+/** Default hard stop, below the free tier's 100/month so manual tests and retries keep headroom. MARKETSTACK_MONTHLY_LIMIT overrides it for a paid plan. */
 export const MARKETSTACK_MONTHLY_LIMIT = 90;
 const PROVIDER = "marketstack";
 

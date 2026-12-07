@@ -2,7 +2,7 @@ import { Card } from "@/components/ui/card";
 import type { BullBearView } from "@/lib/data/get-ticker-overview";
 import { AI_DISCLAIMER } from "@/lib/disclaimer";
 import type { BullBearArgument, BullBearSource } from "@/lib/llm/prompts/bull-bear";
-import { formatDate, tidyNumbers } from "@/lib/ui/format";
+import { formatDate, NOT_COVERED_NOTE, tidyNumbers } from "@/lib/ui/format";
 
 function sourceName(url: string): string {
   try {
@@ -63,6 +63,7 @@ export function BullBearCard({ view }: { view: BullBearView }) {
         </div>
       )}
       {view.status === "unavailable" && <p className="py-6 text-center text-sm text-muted">The bull and bear case isn&apos;t available right now. It will try again later.</p>}
+      {view.status === "not_covered" && <p className="py-6 text-center text-sm text-muted">{NOT_COVERED_NOTE}</p>}
     </Card>
   );
 }

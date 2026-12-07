@@ -44,15 +44,22 @@ export class MarketstackError extends Error {
   }
 }
 
+/**
+ * Tickers are stored as EDGAR writes them, with a dash before a share class (BRK-B). Marketstack
+ * writes the class with a dot (BRK.B).
+ */
+export const toMarketstackSymbol = (ticker: string) => ticker.trim().toUpperCase().replace(/-/g, ".");
+export const fromMarketstackSymbol = (symbol: string) => symbol.trim().toUpperCase().replace(/\./g, "-");
+
 /** Path + non-secret params. The access key is added only at request time and never stored. */
 export function eodEndpoint(tickers: string | string[], from: string, to: string): string {
-  const symbols = (Array.isArray(tickers) ? tickers : [tickers]).join(",");
+  const symbols = (Array.isArray(tickers) ? tickers : [tickers]).map(toMarketstackSymbol).join(",");
   const qs = new URLSearchParams({ symbols, date_from: from, date_to: to, limit: String(MAX_ROWS_PER_CALL), sort: "ASC" });
   return `/eod?${qs.toString()}`;
 }
 
 export function eodLatestEndpoint(tickers: string[]): string {
-  const qs = new URLSearchParams({ symbols: tickers.join(","), limit: String(MAX_ROWS_PER_CALL) });
+  const qs = new URLSearchParams({ symbols: tickers.map(toMarketstackSymbol).join(","), limit: String(MAX_ROWS_PER_CALL) });
   return `/eod/latest?${qs.toString()}`;
 }
 
@@ -67,7 +74,7 @@ export function toBarsBySymbol(res: EodResponse, from: string, to: string): Map<
   for (const r of res.data) {
     const date = r.date.slice(0, 10);
     if (r.close == null || r.close <= 0 || date < from || date > to) continue;
-    const symbol = r.symbol.toUpperCase();
+    const symbol = fromMarketstackSymbol(r.symbol);
     const list = out.get(symbol) ?? [];
     list.push({
       date,
@@ -211,5 +218,5 @@ export function createLiveMarketstackClient(opts: LiveOptions): MarketstackClien
 export function getMarketstackClient(db: Db): MarketstackClient {
   const env = getEnv();
   if (!env.MARKETSTACK_LIVE) return createFixtureMarketstackClient();
-  return createLiveMarketstackClient({ apiKey: env.MARKETSTACK_API_KEY ?? "", db });
+  return createLiveMarketstackClient({ apiKey: env.MARKETSTACK_API_KEY ?? "", db, monthlyLimit: env.MARKETSTACK_MONTHLY_LIMIT });
 }

@@ -316,7 +316,7 @@ describe("tickers and events", () => {
     expect(types.earnings).toBeGreaterThan(30); // quarterly since 2015
     expect(types["8k"]).toBeGreaterThan(10);
     expect(types.periodic_filing).toBeGreaterThan(30);
-    expect(types.insider).toBeGreaterThan(100);
+    expect(types.insider).toBeGreaterThan(50); // the last 2 years (spec: Data retention)
 
     const release = await one<{ title: string; date: string; source_url: string }>(
       "select title, date, source_url from events where ticker = 'AAPL' and type = 'earnings' order by date desc limit 1",
@@ -332,5 +332,46 @@ describe("tickers and events", () => {
       "select count(*) as n from events e join filings f using (accession_no) where f.form in ('S-1','S-1/A','424B4')",
     );
     expect(markers?.n).toBe(0);
+  });
+});
+
+describe("data retention (spec: Data retention)", () => {
+  // fixtureDeps runs at FIXED_NOW, 2026-10-24.
+  it("stores 2 years of insider trades, 10 of reports and figures, 5 of everything else, and IPO filings always", async () => {
+    for (const t of TICKERS) {
+      const oldest = await one<{ insider: string | null; periodic: string | null; other: string | null; fact: string | null; earnings: string | null }>(
+        `select
+           (select min(filing_date)::text from filings where ticker = $1 and form in ('4', '4/A')) as insider,
+           (select min(filing_date)::text from filings where ticker = $1 and form in ('10-K', '10-Q', '10-K/A', '10-Q/A')) as periodic,
+           (select min(filing_date)::text from filings where ticker = $1 and form in ('8-K', '8-K/A') and not ('2.02' = any(items))) as other,
+           (select min(period_end)::text from financial_facts where ticker = $1) as fact,
+           (select min(report_date)::text from earnings where ticker = $1) as earnings`,
+        [t],
+      );
+      if (oldest?.insider) expect(oldest.insider >= "2024-10-24").toBe(true);
+      if (oldest?.periodic) expect(oldest.periodic >= "2016-10-24").toBe(true);
+      if (oldest?.other) expect(oldest.other >= "2021-10-24").toBe(true);
+      if (oldest?.fact) expect(oldest.fact >= "2016-10-24").toBe(true);
+      if (oldest?.earnings) expect(oldest.earnings >= "2016-10-24").toBe(true);
+    }
+    // Enough is kept for the pages: 8 annual periods and the whole chart year of markers.
+    const years = await one<{ n: number }>("select count(distinct fiscal_year)::int as n from financial_facts where ticker = 'AAPL' and period_type = 'annual' and metric = 'revenue'");
+    expect(years!.n).toBeGreaterThanOrEqual(9);
+    const s1 = await one<{ n: number }>("select count(*)::int as n from filings where ticker = 'SPCX' and form in ('S-1', 'S-1/A', '424B4')");
+    expect(s1!.n).toBeGreaterThan(0);
+  });
+
+  it("prunes rows that have aged out, with their events and sections", async () => {
+    const { pruneTicker } = await import("@/lib/ingest/retention");
+    const before = await one<{ f: number; e: number }>("select (select count(*)::int from filings where ticker = 'GPRE') as f, (select count(*)::int from events where ticker = 'GPRE') as e");
+    // A year later, the oldest kept insider trades and 8-Ks fall out of the window.
+    const pruned = await db.tx((q) => pruneTicker(q, "GPRE", new Date("2027-10-24T00:00:00Z")));
+    const after = await one<{ f: number; e: number; orphans: number }>(
+      "select (select count(*)::int from filings where ticker = 'GPRE') as f, (select count(*)::int from events where ticker = 'GPRE') as e, (select count(*)::int from events v where v.accession_no is not null and not exists (select 1 from filings f where f.accession_no = v.accession_no)) as orphans",
+    );
+    expect(pruned.filings).toBeGreaterThan(0);
+    expect(after!.f).toBe(before!.f - pruned.filings);
+    expect(after!.e).toBeLessThan(before!.e);
+    expect(after!.orphans).toBe(0);
   });
 });

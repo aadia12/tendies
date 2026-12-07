@@ -38,7 +38,9 @@ export type CompsView =
   | { status: "ready"; refreshing: boolean; data: CompsData; analysis: CompsAnalysisView }
   | { status: "building" }
   | { status: "error"; detail: string }
-  | { status: "no_peer_set" };
+  | { status: "no_peer_set" }
+  /** Outside AI coverage (lib/coverage), so no peers are picked for it. */
+  | { status: "not_covered" };
 
 type CompSetRow = StoredCompSet & { peers: string[]; peer_details: PeerPick[]; business_lines: StoredBusinessLine[]; other_competitors: OtherCompetitor[] };
 

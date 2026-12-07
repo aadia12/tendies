@@ -55,6 +55,10 @@ Prices are the only data type you must pay for at launch, and the license, not t
 | Beta and volatility | Calculated on read from stored closes and SPY, an ETF tracking the S&P 500 (index data needs a paid plan) | 1 Marketstack request per weekly refresh | Longer history on a paid plan |
 | Bull and bear arguments | Our figures and 10-K/S-1 excerpts plus Keenable web search (3 searches, at most 2 results per site), each source linked and dated. Sources must be reliable (company releases, regulators, major news organizations, trade publications), from a mix of outlets. Each is stated as the argument itself; only notable people (such as Michael Burry), the company, or regulators are named, and allegations are always attributed. Arguments that mention price targets or buy/sell ratings are dropped | About $0.10 per ticker | Licensed news and transcripts |
 
+### AI coverage
+
+New AI text (business description, AI peer pick, comps explanation, bull and bear arguments, big-move reasons, event summaries) is written only for S&P 500 companies plus the five test tickers (`lib/coverage`, refreshed with `pnpm update:sp500` from the public constituents list). Every other U.S. filer still gets filings, financials, prices, and the chart, with a note that AI analysis covers S&P 500 companies for now. Text already written stays readable if a company leaves the index. A first view of a covered company loads its data while the reader waits, then writes the AI text in the background, and the page fills in as each part lands.
+
 ## Research page tabs
 
 The product is for retail investors, so every page stays simple and free of jargon.
@@ -120,6 +124,17 @@ The tables fall into two groups: shared market data, cached once per ticker for 
 | `ticker_directory` | `ticker` | `cik`, `name`, `search_name`, `position` (place in the SEC's list, roughly largest first) | Search by company name or ticker |
 | `benchmark_bars` | `symbol`, `date` | `close`, `adj_close`, `source` | Beta and volatility |
 | `llm_calls` | `id` | `month_key`, `purpose`, `ticker`, `model`, `prompt_version`, `input_hash`, `status`, `input_tokens`, `output_tokens`, `cost_micros` | Claude API spend ledger, monthly budget cap |
+
+### Data retention
+
+Only what the pages use is stored, so the free Supabase plan (500 MB) holds the S&P 500 and their peers at about 0.4 MB per company. Ingest stores filings in the window and prunes what has aged out on every refresh (`lib/ingest/retention.ts`); `pnpm db:prune` catches up companies nobody has opened.
+
+| Data | Kept for |
+| --- | --- |
+| Insider trades (Form 4) and their events | 2 years (chart markers cover 1 year) |
+| 10-K, 10-Q, earnings releases (8-K Item 2.02), financial facts, earnings rows | 10 years (the Financials tab shows 8 annual periods) |
+| Other filings and their events | 5 years |
+| IPO registration filings (S-1, S-1/A, 424B4) | Always (they date the IPO) |
 
 ### Per-user records
 

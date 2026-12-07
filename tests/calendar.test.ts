@@ -82,3 +82,20 @@ describe("market calendar", () => {
     expect(eodAvailableAt("2026-12-04").toISOString()).toBe("2026-12-04T23:30:00.000Z");
   });
 });
+
+describe("effectiveFiscalYearEnd", () => {
+  it("keeps EDGAR's year end when the latest 10-K agrees, allowing for 52/53-week years", async () => {
+    const { effectiveFiscalYearEnd } = await import("@/lib/calendar/fiscal");
+    expect(effectiveFiscalYearEnd("0131", "2026-01-25")).toEqual({ month: 1, day: 31 }); // NVDA
+    expect(effectiveFiscalYearEnd("0926", "2025-09-27")).toEqual({ month: 9, day: 26 }); // AAPL
+    expect(effectiveFiscalYearEnd("1231", "2026-01-02")).toEqual({ month: 12, day: 31 }); // 53-week year
+    expect(effectiveFiscalYearEnd("1231", null)).toEqual({ month: 12, day: 31 });
+  });
+
+  it("follows the latest 10-K when EDGAR's date is wrong or not in use yet", async () => {
+    const { effectiveFiscalYearEnd } = await import("@/lib/calendar/fiscal");
+    expect(effectiveFiscalYearEnd("0119", "2025-12-31")).toEqual({ month: 12, day: 31 }); // BRO: EDGAR shows 0119
+    expect(effectiveFiscalYearEnd("1231", "2026-06-30")).toEqual({ month: 6, day: 30 }); // AMCR: moving to December
+    expect(effectiveFiscalYearEnd("1231", "2025-07-31")).toEqual({ month: 7, day: 31 }); // FERG: same
+  });
+});

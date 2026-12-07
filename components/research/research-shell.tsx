@@ -5,6 +5,7 @@ import { CompanyHeader } from "@/components/research/cards";
 import { ExportMenu } from "@/components/research/export-menu";
 import { RefreshUntilReady } from "@/components/research/refresh-until-ready";
 import { getTickerOverview, type TickerOverview } from "@/lib/data/get-ticker-overview";
+import { NOT_COVERED_NOTE } from "@/lib/ui/format";
 
 const TICKER_RE = /^[A-Za-z.\-]{1,10}$/;
 /** Web research can take a few minutes. */
@@ -65,6 +66,12 @@ export async function ResearchShell({ ticker, tab, writeBullBear = false, writeP
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
       <CompanyHeader data={o} refreshing={o.status === "stale-refreshing"} />
+
+      {!o.aiCovered && (
+        <p className="border border-line bg-subtle px-4 py-3 text-sm text-body">
+          {NOT_COVERED_NOTE} This page shows {o.company.name}&apos;s filings, financials, and prices.
+        </p>
+      )}
 
       <p className="hidden text-xs text-muted print:block">Tendies research report, printed from the Overview page.</p>
 

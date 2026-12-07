@@ -5,13 +5,16 @@ import type { LlmClient } from "../llm/client";
 import { logger } from "../log";
 import { recentFilings, type EdgarClient } from "../providers/edgar/client";
 import type { EdgarFiling, Submissions } from "../providers/edgar/types";
+import { MarketstackBudgetError } from "../providers/marketstack/budget";
 import type { MarketstackClient } from "../providers/marketstack/client";
-import { parseFiscalYearEnd } from "../calendar/fiscal";
+import { PRICE_LIMIT_NOTE } from "../ui/format";
+import { effectiveFiscalYearEnd } from "../calendar/fiscal";
 import { buildEarnings, loadQuarterFacts, upsertEarnings } from "./earnings";
 import { hasFacts, loadMetricMap, normalizeFacts, upsertFacts } from "./facts";
 import { buildEvents, existingAccessions, storedFilings, upsertEvents, upsertFilings } from "./filings";
 import { PERIODIC_FORMS, REGISTRATION_FORMS, selectSectionSource } from "./forms";
 import { claimIngest, releaseIngest } from "./lock";
+import { keepFiling, pruneTicker, retentionCutoffs } from "./retention";
 import { filterBars, planPriceFetch, upsertPriceBars } from "./prices";
 import { FetchTracker, getRefreshEntry } from "./refresh-log";
 import { extractSectionsWithFallback, isTextExtracted, saveSections } from "./sections";
@@ -90,18 +93,23 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
   const warnings: string[] = [];
   try {
     const filings = storedFilings(all);
-    const fye = parseFiscalYearEnd(submissions.data.fiscalYearEnd);
+    // Only the retention window is stored (spec: "Data retention"); the full list still dates the IPO.
+    const cut = retentionCutoffs(now());
+    const kept = filings.filter((f) => keepFiling(f, cut));
+    const latestAnnual = filings.filter((x) => x.form === "10-K" && x.reportDate).sort((a, b) => b.filingDate.localeCompare(a.filingDate))[0];
+    const fye = effectiveFiscalYearEnd(submissions.data.fiscalYearEnd, latestAnnual?.reportDate);
+    const fyeMmdd = `${String(fye.month).padStart(2, "0")}${String(fye.day).padStart(2, "0")}`;
     const changes: IngestChanges = {
       tickers: 0, filings: 0, events: 0, financial_facts: 0, earnings: 0, filing_sections: 0, price_bars: 0,
     };
 
     // 1. Ticker, filings, events
-    changes.tickers = await upsertTicker(db, ticker, entry.cik, submissions.data, scope.filerType, filings);
+    changes.tickers = await upsertTicker(db, ticker, entry.cik, submissions.data, scope.filerType, filings, fyeMmdd);
     const known = await existingAccessions(db, ticker);
-    const newPeriodic = filings.filter((f) => PERIODIC_FORMS.has(f.form) && !known.has(f.accessionNo));
+    const newPeriodic = kept.filter((f) => PERIODIC_FORMS.has(f.form) && !known.has(f.accessionNo));
     await db.tx(async (q) => {
-      changes.filings = await upsertFilings(q, ticker, entry.cik, filings);
-      changes.events = await upsertEvents(q, ticker, buildEvents(entry.cik, filings));
+      changes.filings = await upsertFilings(q, ticker, entry.cik, kept);
+      changes.events = await upsertEvents(q, ticker, buildEvents(entry.cik, kept));
     });
 
     // 2. Financial facts: event-driven. Only refetch companyfacts for a new 10-K/10-Q/amendment.
@@ -114,19 +122,20 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
       if (!cf) {
         warnings.push("EDGAR has no XBRL financial data for this company yet.");
       } else {
-        const rows = normalizeFacts(cf.data, metricMap, fye);
+        const rows = normalizeFacts(cf.data, metricMap, fye).filter((r) => r.periodEnd >= cut.report);
         changes.financial_facts = await db.tx((q) => upsertFacts(q, ticker, rows));
       }
       tracker.record("edgar", `facts-map:${ticker}`, "ok", mapHash, null);
     }
 
     // 3. Earnings: recomputed from filings + facts every run (no fetch; unchanged rows aren't touched).
-    const earnings = buildEarnings(filings, await loadQuarterFacts(db, ticker), fye);
+    // Built from the full list so quarter labels match the history; only rows in the window are kept.
+    const earnings = buildEarnings(filings, await loadQuarterFacts(db, ticker), fye).filter((e) => e.reportDate >= cut.report);
     changes.earnings = await db.tx((q) => upsertEarnings(q, ticker, earnings));
 
     // 4. Filing sections: latest 10-K, else the S-1 family. Fetched once per source filing.
     //    (Skipped in peer mode: fetched only if the peer's own page is opened.)
-    const source = full ? selectSectionSource(filings) : null;
+    const source = full ? selectSectionSource(kept) : null;
     if (full && !source) {
       warnings.push("No 10-K or S-1 to extract business text from.");
     } else if (source && !(await isTextExtracted(db, source.filing.accessionNo))) {
@@ -152,9 +161,13 @@ export async function ingestTicker(rawTicker: string, deps: IngestDeps, options:
         const res = await tracker.track("marketstack", `eod:${ticker}`, () => deps.marketstack.getEod(ticker, plan.from, plan.to));
         changes.price_bars = await db.tx((q) => upsertPriceBars(q, ticker, filterBars(res.bars, ipoDate), res.source));
       } catch (e) {
-        warnings.push(`Price refresh failed: ${e instanceof Error ? e.message : String(e)}`);
+        warnings.push(e instanceof MarketstackBudgetError ? PRICE_LIMIT_NOTE : `Price refresh failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+
+    // What aged out since the last run (or was stored before the retention rules).
+    const pruned = await db.tx((q) => pruneTicker(q, ticker, now()));
+    if (pruned.filings + pruned.facts + pruned.earnings > 0) log.info("pruned", { ticker, ...pruned });
 
     await tracker.flush(db);
     await releaseIngest(db, ticker, now(), { status: "ok" });
@@ -186,6 +199,8 @@ async function upsertTicker(
   sub: Submissions,
   filerType: FilerType,
   filings: EdgarFiling[],
+  /** The year end the reports on file use (effectiveFiscalYearEnd), stored as MMDD. */
+  fiscalYearEnd: string,
 ): Promise<number> {
   const idx = sub.tickers.findIndex((t) => t.toUpperCase() === ticker);
   const exchange = sub.exchanges[idx >= 0 ? idx : 0] ?? null;
@@ -197,6 +212,6 @@ async function upsertTicker(
       columns: ["ticker", "cik", "name", "exchange", "sic_code", "fiscal_year_end", "filer_type", "ipo_date", "is_bank", "is_active"],
       conflict: ["ticker"],
     },
-    [[ticker, cik, sub.name, exchange, sub.sic || null, sub.fiscalYearEnd, filerType, ipoDate, isBankSic(sub.sic), true]],
+    [[ticker, cik, sub.name, exchange, sub.sic || null, fiscalYearEnd, filerType, ipoDate, isBankSic(sub.sic), true]],
   );
 }

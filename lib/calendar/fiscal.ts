@@ -25,6 +25,26 @@ export function parseFiscalYearEnd(mmdd: string | null | undefined): FiscalYearE
   return { month, day };
 }
 
+/** Days apart within a year, either way round (Dec 28 and Jan 3 are 6 days apart). */
+function daysApartInYear(a: FiscalYearEnd, b: FiscalYearEnd): number {
+  const day = (f: FiscalYearEnd) => (f.month - 1) * 30.44 + f.day;
+  const d = Math.abs(day(a) - day(b));
+  return Math.min(d, 365.25 - d);
+}
+
+/**
+ * EDGAR's `fiscalYearEnd`, unless the company's latest annual report ends on a different date.
+ * EDGAR is sometimes wrong (Brown & Brown shows "0119" for a December year), and a company that
+ * changed its year (Amcor, Ferguson) shows the new date before any report uses it. The latest
+ * 10-K's period end describes the reports actually on file.
+ */
+export function effectiveFiscalYearEnd(mmdd: string | null | undefined, latestAnnualPeriodEnd: string | null | undefined): FiscalYearEnd {
+  const stated = parseFiscalYearEnd(mmdd);
+  if (!latestAnnualPeriodEnd || !/^\d{4}-\d{2}-\d{2}$/.test(latestAnnualPeriodEnd)) return stated;
+  const reported = parseFiscalYearEnd(latestAnnualPeriodEnd.slice(5, 7) + latestAnnualPeriodEnd.slice(8, 10));
+  return daysApartInYear(stated, reported) <= YEAR_END_TOLERANCE_DAYS ? stated : reported;
+}
+
 export const nominalYearEnd = (fye: FiscalYearEnd, year: number) => ymdClamped(year, fye.month, fye.day);
 
 /**

@@ -5,6 +5,8 @@ import { fillSeats } from "../comps/allocate";
 import { namesMatch } from "../comps/names";
 import { manualPeerSource, normalizeTicker, type PeerPick, type PeerSource } from "../comps/peer-sources";
 import { logger } from "../log";
+import { MarketstackBudgetError } from "../providers/marketstack/budget";
+import { PRICE_LIMIT_NOTE } from "../ui/format";
 import { ingestTicker, type IngestDeps } from "./ingest-ticker";
 import { claimIngest, releaseIngest } from "./lock";
 import { lastBarDate, upsertPriceBars } from "./prices";
@@ -153,7 +155,7 @@ async function pricePeers(tickers: string[], deps: CompsDeps, tracker: FetchTrac
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       for (const t of needPrice) tracker.record("marketstack", `eod-latest:${t}`, "error", null, msg);
-      warnings.push(`Peer prices not refreshed: ${msg}`);
+      warnings.push(e instanceof MarketstackBudgetError ? PRICE_LIMIT_NOTE : `Peer prices not refreshed: ${msg}`);
     }
   }
   return { priced, needPrice };

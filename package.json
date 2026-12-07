@@ -20,13 +20,15 @@
     "llm:smoke": "tsx --conditions=react-server scripts/llm-smoke.ts",
     "db:migrate": "tsx --conditions=react-server scripts/db-migrate.ts",
     "db:copy-local": "tsx --conditions=react-server scripts/db-copy-local.ts",
-    "search:trial": "tsx --conditions=react-server scripts/search-trial.ts"
+    "search:trial": "tsx --conditions=react-server scripts/search-trial.ts",
+    "update:sp500": "tsx scripts/update-sp500.ts",
+    "db:prune": "tsx --conditions=react-server scripts/db-prune.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",
     "@electric-sql/pglite": "0.5.11",
     "lightweight-charts": "5.2.1",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "node-html-parser": "9.0.5",
     "postgres": "3.4.9",
     "react": "19.3.1",
@@ -40,7 +42,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.5",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
